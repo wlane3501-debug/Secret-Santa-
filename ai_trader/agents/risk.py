@@ -43,6 +43,8 @@ class RiskManager:
         self.kill_reason = ""
         self.loss_streak = 0
         self.rejections: dict[str, int] = {}
+        self.research_flags: dict[str, str] = {}  # symbol -> none | elevated | avoid (from Gemini)
+        self.elevated_multiplier = 0.5
 
     # -- state updates ----------------------------------------------------
     def on_new_day(self, day: pd.Timestamp, equity: float) -> None:
@@ -91,6 +93,9 @@ class RiskManager:
             return self._reject("max open positions")
         if not math.isnan(row.vol_ratio) and row.vol_ratio > c.max_vol_ratio:
             return self._reject("volatility too extreme")
+        flag = self.research_flags.get(p.symbol, "none")
+        if flag == "avoid":
+            return self._reject("research: event risk today")
         if p.reward_risk < c.min_reward_risk:
             return self._reject("reward:risk too low")
         rps = p.risk_per_share
@@ -105,6 +110,8 @@ class RiskManager:
         qty = min(qty, int(equity * c.max_position_pct / p.entry_ref))
         headroom = equity * c.max_gross_exposure - pf.gross_exposure()
         qty = min(qty, int(max(0.0, headroom) / p.entry_ref))
+        if flag == "elevated":  # applied after every cap so it always bites
+            qty = int(qty * self.elevated_multiplier)
         if qty <= 0:
             return self._reject("size rounds to zero")
 

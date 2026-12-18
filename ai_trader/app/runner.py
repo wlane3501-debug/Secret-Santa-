@@ -19,7 +19,9 @@ from ..backtest import run_backtest
 from ..config import TraderConfig
 from ..data import synthetic_market
 from ..features import compute_features
+from ..heroes import comms, hero_states, research_asks
 from ..orchestrator import Desk
+from ..research.gemini import GeminiResearcher
 
 log = logging.getLogger(__name__)
 
@@ -65,6 +67,12 @@ class DeskRunner:
             self.desk = Desk(self.cfg)
             self.account = "demo"
         self.symbols = symbols or [f"SYN{i}" for i in range(3)]
+        self.research = GeminiResearcher(self.cfg.research)
+        if mode == "demo":
+            self.research.status = ("standing by: research needs real tickers, the demo market is simulated"
+                                    if self.research.available else "not connected (no GEMINI_API_KEY)")
+        self._last_research = 0.0
+        self._research_thread: threading.Thread | None = None
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
 
     # -- lifecycle --------------------------------------------------------
@@ -94,7 +102,32 @@ class DeskRunner:
             except Exception as e:  # network blips shouldn't kill the desk
                 log.warning("step failed: %s", e)
                 self.error = f"{type(e).__name__}: {e}"
+            if self.session.market_open:
+                self._maybe_research()
             self._stop.wait(20 if self.session.market_open else 60)
+
+    def _maybe_research(self) -> None:
+        """Brief the heroes' second brain on a schedule, in its own thread (Gemini can be slow)."""
+        due = time.time() - self._last_research >= self.cfg.research.refresh_minutes * 60
+        busy = self._research_thread is not None and self._research_thread.is_alive()
+        if not self.research.available or not due or busy:
+            return
+        self._last_research = time.time()
+        with self.lock:
+            ctx = {}
+            for sym, last in self.desk.strategist.last.items():
+                ctx[sym] = {"last_price": round(last["close"], 2), "regime": last["regime"],
+                            "desk_consensus": round(last["consensus"], 2)}
+        if not ctx:
+            return
+
+        def work():
+            self.research.research(ctx, research_asks())
+            with self.lock:
+                self.desk.risk.research_flags = self.research.risk_flags()
+                self.desk.risk.elevated_multiplier = self.cfg.research.elevated_size_multiplier
+        self._research_thread = threading.Thread(target=work, daemon=True, name="research")
+        self._research_thread.start()
 
     def _run_demo(self) -> None:
         start, chunk, history = pd.Timestamp("2026-01-05"), 0, {}
@@ -218,6 +251,18 @@ class DeskRunner:
                 "reviewer": {"enabled": d.cfg.llm.enabled, "calls": d.reviewer.calls, "vetoes": d.reviewer.vetoes,
                              "spent": _num(d.reviewer.spent, 4), "budget": d.cfg.llm.budget_usd},
                 "journal": list(reversed(d.journal[-60:])),
+                "team": hero_states(d, self.research),
+                "comms": comms(d),
+                "zero_cost": d.cfg.zero_cost,
+                "research": {
+                    "available": self.research.available, "status": self.research.status,
+                    "model": self.research.model or None, "calls": self.research.calls,
+                    "used_today": self.research.budget.used_today(), "max_per_day": self.cfg.research.max_per_day,
+                    "flags": d.risk.research_flags,
+                    "notes": [{"symbol": n.symbol, "sentiment": n.sentiment, "risk_flag": n.risk_flag,
+                               "summary": n.summary, "catalysts": n.catalysts, "grounded": n.grounded}
+                              for n in self.research.notes.values()],
+                },
                 "equity_curve": downsample(curve),
             }
 

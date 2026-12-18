@@ -222,6 +222,7 @@ def test_reviewer_fails_closed_and_respects_budget():
 
 def test_desk_skips_llm_while_in_shadow_mode(market):
     cfg = TraderConfig()
+    cfg.zero_cost = False
     cfg.llm.enabled = True
     cfg.llm.min_conviction = 0.0
     fc = FakeClient('{"decision": "approve", "size_multiplier": 1.0, "reasoning": "ok"}')
@@ -229,3 +230,10 @@ def test_desk_skips_llm_while_in_shadow_mode(market):
     desk.monitor.cfg.resume_t = 1e9  # never goes live
     run_backtest(market, cfg, desk=desk)
     assert fc.calls == []
+
+
+def test_zero_cost_mode_refuses_paid_llm():
+    cfg = TraderConfig()
+    cfg.llm.enabled = True
+    with pytest.raises(ValueError, match="Zero-cost"):
+        Desk(cfg)

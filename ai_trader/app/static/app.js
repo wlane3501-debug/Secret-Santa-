@@ -136,12 +136,16 @@ function render(st) {
   $("pos-badge").textContent = n;
   if (tab === "home") renderHome(st);
   else if (tab === "positions") renderPositions(st);
-  else if (tab === "agents") renderAgents(st);
+  else if (tab === "agents") renderTeam(st);
   else if (tab === "activity") renderActivity(st);
 }
 
 // ---------- render: home ----------
 function renderHome(st) {
+  HQ.update(st);
+  renderComms(st);
+  const scn = st.team.scene;
+  $("weather").textContent = scn ? `${WEATHER[scn.regime]} · ${scn.symbol}` : "";
   const sc = $("status-card");
   const live = st.status.capital === "live";
   const flags = [];
@@ -357,33 +361,85 @@ function renderPositions(st) {
   }));
 }
 
-// ---------- render: agents ----------
-function renderAgents(st) {
-  const tier = (ico, name, sub) => el("li", {}, el("div", { class: "tier-ico", "aria-hidden": "true" }, ico),
-    el("div", {}, el("div", { class: "tier-name" }, name), el("div", { class: "tier-sub" }, sub)));
-  const best = [...st.analysts].sort((a, b) => b.weight - a.weight)[0];
-  const rej = Object.entries(st.rejections)[0];
-  const rv = st.reviewer;
-  fill($("tiers"), 
-    tier("👁", "Tier 1 · Analysts", `${st.analysts.length} specialists + regime detector` + (best ? ` · most trusted: ${best.name.replace("_", " ")}` : "")),
-    tier("♟", "Tier 2 · Strategist", "Fuses signals; re-weights analysts as their calls are graded"),
-    tier("🛡", "Tier 3 · Risk manager", rej ? `Most common veto: ${rej[0]} (${rej[1]})` : "Sizing, cost hurdle, loss limits"),
-    tier("✦", "Tier 3b · Claude reviewer", rv.enabled ? `${rv.calls} reviews · ${rv.vetoes} vetoes · ${money(rv.spent)} of ${money(rv.budget)}` : "Off"),
-    tier("⚖", "Tier 4 · Performance monitor", st.status.capital_reason),
-  );
+// ---------- render: heroes ----------
+const WEATHER = { trending: "☀ Trending", ranging: "〜 Calm range", volatile: "⚡ Storm", mixed: "⛅ Mixed skies" };
+const heroById = (st, id) => st.team.heroes.find((h) => h.id === id);
 
-  const [, wmax] = st.weight_range;
-  fill($("analysts"), ...st.analysts.map((a) => el("div", { class: "meter-row" },
-    el("span", { class: "name" }, a.name.replace("_", " ")),
-    el("span", { class: "fig" }, a.weight.toFixed(2) + "×", el("small", {}, "edge " + (a.edge >= 0 ? "+" : MINUS) + Math.abs(a.edge).toFixed(3))),
-    el("div", { class: "meter", role: "img", "aria-label": `${a.name} weight ${a.weight}` },
-      el("div", { class: "fill", style: `width:${(a.weight / wmax) * 100}%` }),
-      el("div", { class: "tick", style: `left:${(1 / wmax) * 100}%` })))));
+function renderComms(st) {
+  fill($("comms"), st.comms.slice(0, 5).map((c) => {
+    const h = heroById(st, c.hero);
+    return el("li", { class: "comm " + c.kind },
+      h ? HQ.avatar(h, 26) : el("span"),
+      el("div", {}, el("b", {}, h ? h.name : c.hero), " ", el("span", {}, c.text)),
+      el("time", {}, when(c.time)));
+  }));
+  if (!st.comms.length) fill($("comms"), el("li", { class: "muted small" }, "Radio silence. The team is warming up."));
+}
+
+function powerMeter(h, wmax) {
+  return el("div", { class: "meter", role: "img", "aria-label": `power ${h.power}×` },
+    el("div", { class: "fill", style: `width:${(h.power / wmax) * 100}%;background:${HQ.heroColor(h)}` }),
+    el("div", { class: "tick", style: `left:${(1 / wmax) * 100}%` }));
+}
+
+function openHero(h) {
+  const st = state, wmax = st.weight_range[1];
+  const fresh = heroById(st, h.id) || h;
+  fill($("hero-sheet-body"),
+    el("div", { class: "sheet-head" }, HQ.avatar(fresh, 64),
+      el("div", {}, el("h2", { id: "hero-sheet-name", tabindex: "-1" }, fresh.name), el("div", { class: "muted" }, fresh.title),
+        el("span", { class: "chip mood" }, fresh.mood))),
+    el("p", {}, fresh.personality),
+    el("blockquote", { class: "thought" }, "“" + fresh.thought + "”"),
+    fresh.power != null ? el("div", { class: "sheet-stat" },
+      el("div", { class: "kv" }, el("span", {}, "Power (learned weight)"), el("span", {}, fresh.power.toFixed(2) + "×"),
+        el("span", {}, "Track record (avg edge)"), el("span", {}, (fresh.edge >= 0 ? "+" : MINUS) + Math.abs(fresh.edge).toFixed(3))),
+      powerMeter(fresh, wmax),
+      el("p", { class: "muted small" }, "Power rises when this hero's calls come true and falls when they don't. The tick marks 1×.")) : null,
+    el("div", { class: "brain-box" }, el("b", {}, "🛰 Second brain (Gemini)"),
+      el("p", {}, fresh.brain.insight || (fresh.brain.status === "not needed" ? "This hero works from the desk's own numbers." :
+        st.research.available ? "No research yet (" + st.research.status + ")."
+          : "Not connected yet. Add a free Gemini API key to switch it on (see the README)."))),
+    el("p", { class: "muted small" }, "Master goal: " + st.team.goal));
+  const sheet = $("hero-sheet");
+  sheet.showModal();
+  sheet.scrollTop = 0; // showModal focuses the Close button, which scrolls to the bottom
+  $("hero-sheet-name").focus({ preventScroll: true });
+}
+
+function renderTeam(st) {
+  $("goal").textContent = "Master goal: " + st.team.goal;
+  const wmax = st.weight_range[1];
+  fill($("roster"), st.team.heroes.map((h) => el("button", { class: "hero-card", onclick: () => openHero(h),
+    style: `--hero:${HQ.heroColor(h)}` },
+    el("div", { class: "hero-top" }, HQ.avatar(h, 44),
+      el("div", { class: "hero-id" }, el("b", {}, h.name), el("span", { class: "muted small" }, `Tier ${h.tier} · ${h.title}`)),
+      el("span", { class: "chip mood" }, (h.direction > 0 ? "▲ " : h.direction < 0 ? "▼ " : "") + h.mood)),
+    el("p", { class: "thought" }, "“" + h.thought + "”"),
+    h.power != null ? powerMeter(h, wmax) : null,
+    el("div", { class: "brain " + (h.brain.linked ? "on" : "") }, "🛰 " + (h.brain.insight || "Second brain: " + h.brain.status)))));
+
+  const rs = st.research;
+  fill($("research"),
+    el("p", { class: "muted small" }, rs.available
+      ? "Gemini's free tier researches every symbol for every hero in one request. Research can only block or shrink trades, never add risk."
+      : "Not connected yet. Add a free Gemini API key (see the README) to give every hero a research second brain."),
+    el("div", { class: "kv" },
+      el("span", {}, "Status"), el("span", {}, rs.status),
+      el("span", {}, "Model"), el("span", {}, rs.model || "auto"),
+      el("span", {}, "Free requests used today"), el("span", {}, `${rs.used_today} / ${rs.max_per_day}`),
+      el("span", {}, "Cost"), el("span", {}, "$0 (free tier)")),
+    rs.notes.map((n) => el("div", { class: "note-card" },
+      el("div", { class: "card-head" }, el("b", {}, n.symbol),
+        el("span", { class: "chip " + (n.risk_flag === "none" ? "" : "live") },
+          n.risk_flag === "avoid" ? "⛔ avoid today" : n.risk_flag === "elevated" ? "⚠ elevated risk" : "✓ no event risk")),
+      el("p", { class: "small" }, n.summary || "No news found."),
+      n.catalysts.length ? el("ul", { class: "small muted" }, n.catalysts.map((c) => el("li", {}, c))) : null)));
 
   const mo = st.monitor, lo = -3, hi = 3;
   const at = (v) => ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * 100;
-  fill($("monitor"), 
-    el("p", { class: "muted small" }, `Goes live when the t-score reaches ${mo.resume_t}; returns to paper at ${mo.pause_t} or below.`),
+  fill($("monitor"),
+    el("p", { class: "muted small" }, `Real money is authorized when the t-score reaches ${mo.resume_t}, and withdrawn at ${mo.pause_t} or below.`),
     el("div", { class: "meter", role: "img", "aria-label": `t-score ${mo.t}` },
       el("div", { class: "tick", style: `left:${at(mo.pause_t)}%` }),
       el("div", { class: "tick", style: `left:${at(mo.resume_t)}%` }),
@@ -399,7 +455,7 @@ function renderAgents(st) {
   const rejs = Object.entries(st.rejections);
   fill($("rejections"), rejs.length
     ? el("div", { class: "kv" }, rejs.flatMap(([k, v]) => [el("span", {}, k), el("span", {}, v.toLocaleString())]))
-    : el("p", { class: "muted" }, "Nothing rejected yet."));
+    : el("p", { class: "muted" }, "Nothing blocked yet."));
 }
 
 // ---------- render: activity ----------
@@ -490,6 +546,9 @@ async function pollBacktest() {
 // ---------- boot ----------
 window.addEventListener("resize", () => { lastCurveKey = ""; if (state && tab === "home") renderHome(state); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+HQ.mount($("hq"), openHero);
+if (!localStorage.getItem("ai-desk-welcomed")) $("welcome").hidden = false;
+$("welcome-ok").addEventListener("click", () => { localStorage.setItem("ai-desk-welcomed", "1"); $("welcome").hidden = true; });
 takeTokenFromUrl();
 setTab(tab);
 if (token) startPolling(); else showLogin();

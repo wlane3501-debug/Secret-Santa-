@@ -64,7 +64,7 @@ regular-session 5-minute bars.
 
 ```bash
 ant auth login        # or set ANTHROPIC_API_KEY
-python -m ai_trader backtest --llm --llm-budget 2
+python -m ai_trader backtest --llm --llm-budget 2 --allow-paid
 ```
 
 It uses `claude-opus-5-5` at low effort with structured JSON output and
@@ -84,10 +84,66 @@ documented v2 REST API but has not been exercised against a real account yet, so
 run it on paper first. Live stops are executed at the next bar reconciliation,
 not intrabar, so expect fills somewhat worse than the backtest.
 
+## The hero team
+
+Every agent is an original superhero with a personality, a voice and one shared
+master goal: **grow the account as much as possible, but only through trades that
+pass the risk rules.** Personalities change how they talk, never the maths.
+
+| Hero | Agent | Archetype |
+|---|---|---|
+| Titan Forge | Trend analyst | Brash engineer in a self-forged exo-frame |
+| Mirror Sage | Mean-reversion analyst | Calm mystic who sees prices return to balance |
+| Skybreaker | Breakout analyst | Booming storm warrior who loves a wall about to shatter |
+| Blur | Momentum analyst | Impatient speedster, three moves ahead |
+| Pulse | Order-flow analyst | Empath who feels the crowd's heartbeat |
+| Weathervane | Regime detector | Sky-reader forecasting the market's weather |
+| Commander Aegis | Strategist | Principled field commander who makes the call |
+| Bulwark | Risk manager | Immovable guardian who says "no" and saves the account |
+| Lantern | Claude reviewer | Thoughtful counsellor; asleep in zero-cost mode |
+| The Arbiter | Performance monitor | Impartial judge of when real money is earned |
+| Longshot | Execution | Marksman who never wastes a shot |
+
+Names, personalities and lines all live in `ai_trader/heroes.py`, so you can
+rewrite any of them.
+
+### Each hero's second brain: Gemini, for $0
+
+Gemini researches the news for every symbol, from every hero's angle (Titan
+Forge asks whether news could sustain the trend, Bulwark asks about earnings or
+halts, and so on). One request covers the whole team.
+
+1. Go to Google AI Studio and create an API key **in a project without billing
+   enabled**. A key with no billing account cannot be charged; when the free
+   quota runs out, Google just says "not now" and the desk waits.
+2. `export GEMINI_API_KEY=...` before starting the app.
+
+Built-in limits keep it well inside the free tier: 20 requests a day (the most
+conservative public report), 2 per minute, one briefing every 20 minutes during
+market hours, counted in `~/.ai_trader/gemini_usage.json` so restarts don't
+reset it. It picks a Flash model your key can use (override with `GEMINI_MODEL`).
+
+What research can and can't do:
+- It can only **reduce** risk: `avoid` (earnings or a ruling today) blocks new
+  entries in that symbol, and `elevated` halves position size. It never adds a trade.
+- Only ticker symbols and public prices are sent, never account details. Note
+  that Google may use free-tier prompts to improve its products.
+- It only runs with real tickers (`--alpaca`), never in backtests: a model that
+  has read later news would leak the future into a historical test.
+
+### Zero-cost mode (on by default)
+
+Everything runs for $0: the engine, the app, Gemini's free tier, Alpaca paper
+trading and IEX market data. The only paid piece, the Claude reviewer
+(Lantern), is refused unless you pass `--allow-paid`.
+
 ## Phone app
 
-The desk comes with a phone-friendly web app (a PWA: install it from the browser
-with **Add to Home Screen** and it opens full-screen like a native app).
+The desk comes with a web app that works on phones and desktops. It is a PWA: on
+a phone use **Add to Home Screen**, and on a desktop use Chrome or Edge's
+**Install app** button. Either way it opens in its own window like a native app.
+On wide screens it switches to a desktop layout, with a sidebar and the Hero HQ
+next to your numbers. It honours your system's reduced-motion setting.
 
 ```bash
 python -m ai_trader app                    # demo desk on a simulated market
@@ -101,9 +157,9 @@ your home screen.
 
 | Tab | What you see |
 |---|---|
-| Home | Whether real capital is in use and why, equity, today's P&L, return, drawdown, profit per $1 of costs, touch-to-inspect equity chart (with a table view), controls |
+| Home | **Hero HQ**, a living scene: analysts beam their calls (▲/▼) to the Commander, auras pulse with conviction and learned power, teal orbs show each hero's Gemini brain, the gold vault (your account) beats and bursts into confetti on wins, and the background weather follows the market regime. Heroes speak up in character, and you can tap any hero for their profile. Below the HQ: team radio, equity, P&L, KPIs, chart, controls |
 | Positions | Each open trade with P&L, R-multiple and where price sits between stop and target |
-| Agents | The chain of command live: learned analyst weights, the performance monitor's t-score against its go-live/go-paper thresholds, risk-manager vetoes, Claude reviewer spend |
+| Heroes | Roster cards with each hero's mood, current thought, learned power and Gemini insight; the research desk (free-tier usage, risk flags per symbol); the Arbiter's scales; Bulwark's blocked trades |
 | Activity | Every entry, exit, veto and operator action, newest first |
 | Test | Run a backtest from your phone |
 

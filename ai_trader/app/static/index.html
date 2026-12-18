@@ -15,6 +15,7 @@
   <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/hq.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -33,9 +34,26 @@
 
   <main>
     <section id="tab-home" class="tab" aria-labelledby="nav-home">
+      <div class="card welcome" id="welcome" hidden>
+        <h2>Welcome to Hero HQ 👋</h2>
+        <ul>
+          <li><b>The top row are your analysts.</b> Each reads the market a different way and beams its call (▲ buy / ▼ sell) to Commander Aegis.</li>
+          <li><b>Bulwark guards the money.</b> Nothing trades without passing the shield, and the Arbiter only allows real capital once the team has proven itself on paper.</li>
+          <li><b>The gold vault is your account.</b> It cheers on wins. Tap any hero to meet them.</li>
+        </ul>
+        <button class="btn primary" type="button" id="welcome-ok">Let's go</button>
+      </div>
+
       <div class="card status-card" id="status-card"></div>
 
-      <div class="card hero-card">
+      <div class="card hq-card">
+        <div class="card-head"><h2>Hero HQ</h2><span class="weather" id="weather"></span></div>
+        <div class="hq" id="hq"></div>
+        <p class="muted small hq-legend">Beams carry each hero's call to the Commander (▲ buy, ▼ sell). A teal orb means that hero's Gemini second brain has sent research. Tap a hero to meet them.</p>
+        <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
+      </div>
+
+      <div class="card equity-hero">
         <div class="label">Account equity</div>
         <div id="hero" class="hero">—</div>
         <div id="hero-sub" class="hero-sub"></div>
@@ -65,15 +83,14 @@
     </section>
 
     <section id="tab-agents" class="tab" hidden aria-labelledby="nav-agents">
-      <h1>Agent team</h1>
-      <div class="card"><h2>Chain of command</h2><ol class="tiers" id="tiers"></ol></div>
-      <div class="card">
-        <div class="card-head"><h2>Analyst influence</h2><span class="muted small">learned online</span></div>
-        <p class="muted small">Bar length is each analyst's current weight. The tick marks 1×, neutral. Edge is its average graded signal quality.</p>
-        <div id="analysts" class="meter-list"></div>
+      <h1>The team</h1>
+      <p class="goal" id="goal"></p>
+      <div class="roster" id="roster"></div>
+      <div class="team-panels">
+        <div class="card"><h2>Second brain: Gemini research</h2><div id="research"></div></div>
+        <div class="card"><h2>The Arbiter's scales</h2><div id="monitor"></div></div>
+        <div class="card"><h2>Bulwark's blocked trades</h2><div id="rejections"></div></div>
       </div>
-      <div class="card"><h2>Performance monitor</h2><div id="monitor"></div></div>
-      <div class="card"><h2>Risk manager: top rejections</h2><div id="rejections"></div></div>
     </section>
 
     <section id="tab-activity" class="tab" hidden aria-labelledby="nav-activity">
@@ -103,7 +120,7 @@
   <nav class="tabbar" aria-label="Sections">
     <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>Home</button>
     <button id="nav-positions" data-tab="positions"><span class="ico" aria-hidden="true">▤</span>Positions<span class="badge" id="pos-badge" hidden></span></button>
-    <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Agents</button>
+    <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>
     <button id="nav-activity" data-tab="activity"><span class="ico" aria-hidden="true">≡</span>Activity</button>
     <button id="nav-backtest" data-tab="backtest"><span class="ico" aria-hidden="true">↻</span>Test</button>
   </nav>
@@ -118,6 +135,13 @@
       <p class="error small" id="login-error" hidden></p>
     </form>
   </div>
+
+  <dialog id="hero-sheet" class="sheet" aria-labelledby="hero-sheet-name">
+    <form method="dialog">
+      <div id="hero-sheet-body"></div>
+      <button class="btn" value="close">Close</button>
+    </form>
+  </dialog>
 
   <dialog id="confirm">
     <form method="dialog">

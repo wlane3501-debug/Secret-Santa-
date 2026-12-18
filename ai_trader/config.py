@@ -67,6 +67,25 @@ class MonitorConfig:
 
 
 @dataclass
+class ResearchConfig:
+    """Gemini 'second brain' for the hero team. Free tier only by design.
+
+    Use an API key from a Google AI Studio project WITHOUT billing enabled:
+    then Google cannot charge it; requests simply stop when the free quota ends.
+    The local limits below are set under the most conservative free-tier reports.
+    """
+
+    enabled: bool = True  # active only when GEMINI_API_KEY is set and symbols are real tickers
+    model: str = ""  # empty = auto-pick a Flash model the key can use (or set GEMINI_MODEL)
+    max_per_day: int = 20  # one request covers every symbol and every hero
+    max_per_minute: int = 2
+    refresh_minutes: int = 20  # during market hours
+    use_search: bool = True  # Google Search grounding; falls back to no search if refused
+    avoid_blocks_entries: bool = True  # research can only REDUCE risk
+    elevated_size_multiplier: float = 0.5
+
+
+@dataclass
 class LLMConfig:
     """Optional Claude reviewer (top-tier 'chief risk officer')."""
 
@@ -86,4 +105,7 @@ class TraderConfig:
     strategy: StrategyConfig = field(default_factory=StrategyConfig)
     monitor: MonitorConfig = field(default_factory=MonitorConfig)
     llm: LLMConfig = field(default_factory=LLMConfig)
+    research: ResearchConfig = field(default_factory=ResearchConfig)
+    # Zero-cost mode: refuse to run anything that can bill you (the Claude reviewer).
+    zero_cost: bool = True
     bars_per_day: int = 78  # 5-minute bars in a 6.5h US session

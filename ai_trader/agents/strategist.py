@@ -31,6 +31,7 @@ class Strategist:
         self.weights: dict[str, float] = {a.name: 1.0 for a in analysts}
         self._pending: dict[str, deque] = defaultdict(deque)  # symbol -> (bar, session, close, rv, scores)
         self.grades: dict[str, list[float]] = defaultdict(list)
+        self.last: dict[str, dict] = {}  # symbol -> latest regime/consensus/signals (for the app)
 
     # -- learning ---------------------------------------------------------
     def _learn(self, symbol: str, bar: int, row: pd.Series) -> None:
@@ -74,6 +75,11 @@ class Strategist:
         consensus = num / den if den else 0.0
         total = agree_pos + agree_neg
         agreement = (max(agree_pos, agree_neg) / total) if total else 0.0
+        self.last[symbol] = {
+            "time": row.name, "regime": regime, "consensus": float(consensus), "agreement": float(agreement),
+            "close": float(row.close),
+            "signals": {s.agent: (s.direction, s.confidence, s.rationale) for s in signals},
+        }
         return float(consensus), float(agreement), regime, signals
 
     def propose(self, symbol: str, bar: int, row: pd.Series) -> tuple[TradeProposal | None, float]:

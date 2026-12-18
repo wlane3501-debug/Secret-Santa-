@@ -38,6 +38,8 @@ def _cfg(args) -> TraderConfig:
     cfg.risk.starting_equity = args.equity
     if args.no_monitor:
         cfg.monitor.enabled = False
+    if getattr(args, "allow_paid", False):
+        cfg.zero_cost = False
     if getattr(args, "llm", False):
         cfg.llm.enabled = True
         cfg.llm.budget_usd = args.llm_budget
@@ -75,6 +77,7 @@ def main(argv=None) -> None:
         p.add_argument("--no-monitor", action="store_true", help="disable the performance monitor")
         p.add_argument("--llm", action="store_true", help="enable the Claude risk reviewer")
         p.add_argument("--llm-budget", type=float, default=5.0, help="max USD of API spend")
+        p.add_argument("--allow-paid", action="store_true", help="turn off zero-cost mode (needed for --llm)")
         p.add_argument("-v", "--verbose", action="store_true")
 
     args = ap.parse_args(argv)

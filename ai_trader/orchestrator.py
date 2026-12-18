@@ -43,6 +43,9 @@ class PendingExit:
 class Desk:
     def __init__(self, cfg: TraderConfig | None = None, reviewer: ClaudeReviewer | None = None):
         self.cfg = cfg or TraderConfig()
+        if self.cfg.zero_cost and self.cfg.llm.enabled:
+            raise ValueError("Zero-cost mode is on: the Claude reviewer bills per call. "
+                             "Set TraderConfig.zero_cost = False (CLI: --allow-paid) to use it.")
         self.portfolio = Portfolio(self.cfg.risk.starting_equity)
         self.strategist = Strategist(default_analysts(), self.cfg.strategy)
         self.risk = RiskManager(self.cfg.risk, self.cfg.strategy, self.cfg.costs)
