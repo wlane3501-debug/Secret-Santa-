@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>AI Desk</title>
+  <meta name="description" content="Monitor and control your multi-agent trading desk">
+  <meta name="theme-color" content="#f4f4f2" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AI Desk">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/static/icons/icon-192.png" alt="" width="28" height="28">
+      <span>AI Desk</span>
+    </div>
+    <div class="topbar-right">
+      <span id="account-chip" class="chip">…</span>
+      <span id="clock" class="muted small"></span>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+
+  <main>
+    <section id="tab-home" class="tab" aria-labelledby="nav-home">
+      <div class="card status-card" id="status-card"></div>
+
+      <div class="card hero-card">
+        <div class="label">Account equity</div>
+        <div id="hero" class="hero">—</div>
+        <div id="hero-sub" class="hero-sub"></div>
+      </div>
+
+      <div class="kpi-grid" id="kpis"></div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Equity</h2>
+          <span class="muted small" id="chart-caption"></span>
+        </div>
+        <div class="chart" id="equity-chart"></div>
+        <details class="table-view" id="equity-table"><summary>View as table</summary><div></div></details>
+      </div>
+
+      <div class="card">
+        <h2>Controls</h2>
+        <div class="controls" id="controls"></div>
+        <p class="muted small note">Controls on this phone can only lower risk. Whether real money is used is decided by the performance monitor once the desk has proven an edge.</p>
+      </div>
+    </section>
+
+    <section id="tab-positions" class="tab" hidden aria-labelledby="nav-positions">
+      <h1>Open positions</h1>
+      <div id="positions"></div>
+    </section>
+
+    <section id="tab-agents" class="tab" hidden aria-labelledby="nav-agents">
+      <h1>Agent team</h1>
+      <div class="card"><h2>Chain of command</h2><ol class="tiers" id="tiers"></ol></div>
+      <div class="card">
+        <div class="card-head"><h2>Analyst influence</h2><span class="muted small">learned online</span></div>
+        <p class="muted small">Bar length is each analyst's current weight. The tick marks 1×, neutral. Edge is its average graded signal quality.</p>
+        <div id="analysts" class="meter-list"></div>
+      </div>
+      <div class="card"><h2>Performance monitor</h2><div id="monitor"></div></div>
+      <div class="card"><h2>Risk manager: top rejections</h2><div id="rejections"></div></div>
+    </section>
+
+    <section id="tab-activity" class="tab" hidden aria-labelledby="nav-activity">
+      <h1>Activity</h1>
+      <ul class="feed" id="feed"></ul>
+    </section>
+
+    <section id="tab-backtest" class="tab" hidden aria-labelledby="nav-backtest">
+      <h1>Backtest</h1>
+      <form class="card" id="bt-form">
+        <label class="field">Trading days <output id="o-days">60</output>
+          <input type="range" name="days" min="5" max="250" value="60" step="5"></label>
+        <label class="field">Symbols <output id="o-symbols">3</output>
+          <input type="range" name="symbols" min="1" max="5" value="3"></label>
+        <label class="field">Market trend strength <output id="o-trend_strength">1.0</output>
+          <input type="range" name="trend_strength" min="0" max="5" value="1" step="0.5"></label>
+        <label class="field">Random seed <output id="o-seed">0</output>
+          <input type="range" name="seed" min="0" max="50" value="0"></label>
+        <label class="switch"><input type="checkbox" name="monitor" checked><span>Performance monitor on</span></label>
+        <button class="btn primary" type="submit" id="bt-run">Run backtest</button>
+        <p class="muted small note">Runs on a simulated market. Trend strength 0–1 is realistic (little or no edge); 3+ is unrealistically easy. It shows how the desk behaves, not what it would earn on real stocks.</p>
+      </form>
+      <div id="bt-result"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar" aria-label="Sections">
+    <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>Home</button>
+    <button id="nav-positions" data-tab="positions"><span class="ico" aria-hidden="true">▤</span>Positions<span class="badge" id="pos-badge" hidden></span></button>
+    <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Agents</button>
+    <button id="nav-activity" data-tab="activity"><span class="ico" aria-hidden="true">≡</span>Activity</button>
+    <button id="nav-backtest" data-tab="backtest"><span class="ico" aria-hidden="true">↻</span>Test</button>
+  </nav>
+
+  <div id="login" class="login" hidden>
+    <form class="card login-card" id="login-form">
+      <img src="/static/icons/icon-192.png" alt="" width="64" height="64">
+      <h1>Connect to your desk</h1>
+      <p class="muted">Paste the access link or token printed in the terminal where the desk is running.</p>
+      <input id="login-token" type="password" autocomplete="off" placeholder="Access link or token" required>
+      <button class="btn primary" type="submit">Connect</button>
+      <p class="error small" id="login-error" hidden></p>
+    </form>
+  </div>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-body" class="muted"></p>
+      <div class="dialog-actions">
+        <button class="btn" value="cancel">Cancel</button>
+        <button class="btn danger" value="ok" id="confirm-ok">Confirm</button>
+      </div>
+    </form>
+  </dialog>
+</body>
+</html>

@@ -103,55 +103,75 @@ class AlpacaBroker:
 def target_positions(desk: Desk) -> dict[str, int]:
     """What the desk wants the broker account to hold right now (live book only)."""
     tgt = {s: p.qty for s, p in desk.portfolio.positions.items() if s not in desk.pending_exits}
-    if desk.monitor.live and desk.risk.can_trade:
+    if desk.trading_live and not desk.paused and desk.risk.can_trade:
         for s, o in desk.pending_entries.items():
             tgt[s] = o.qty
     return tgt
 
 
-def run_live(symbols: list[str], cfg: TraderConfig | None = None, live: bool = False, poll_seconds: int = 20) -> None:
-    cfg = cfg or TraderConfig()
-    broker = AlpacaBroker(live=live)
-    cfg.risk.starting_equity = broker.equity()
-    desk = Desk(cfg)
+class LiveSession:
+    """A Desk wired to a broker. Call warm_start() once, then step() repeatedly."""
 
-    # Warm start: replay recent history so analyst weights and the performance
-    # monitor begin with evidence, then reset the books to the real account.
-    history = broker.bars(symbols, days=10)
-    last_seen: dict[str, pd.Timestamp] = {}
-    for s, df in history.items():
-        f = compute_features(df, cfg.strategy.no_entry_first_bars)
-        done = f.iloc[:-1]  # the newest bar may still be forming
-        for ts, row in done.iterrows():
-            desk.on_bar(s, row)
-        if len(done):
-            last_seen[s] = done.index[-1]
-    desk.portfolio = Portfolio(broker.equity())
-    desk.pending_entries.clear()
-    desk.pending_exits.clear()
-    desk.risk.peak_equity = desk.portfolio.equity()
-    desk.risk.killed = False
-    log.info("warm start done; monitor live=%s t=%.2f", desk.monitor.live, desk.monitor.t_stat)
+    def __init__(self, symbols: list[str], cfg: TraderConfig | None = None, live: bool = False,
+                 broker: AlpacaBroker | None = None):
+        self.symbols = symbols
+        self.cfg = cfg or TraderConfig()
+        self.broker = broker or AlpacaBroker(live=live)
+        self.cfg.risk.starting_equity = self.broker.equity()
+        self.desk = Desk(self.cfg)
+        self.last_seen: dict[str, pd.Timestamp] = {}
+        self.market_open = False
 
-    while True:
-        if not broker.market_open():
-            time.sleep(60)
-            continue
-        frames = broker.bars(symbols, days=5)
-        progressed = False
-        for s, df in frames.items():
-            f = compute_features(df, cfg.strategy.no_entry_first_bars)
-            closed = f[f.index + pd.Timedelta(minutes=5) <= pd.Timestamp.now(tz="America/New_York").tz_localize(None)]
-            new = closed[closed.index > last_seen.get(s, pd.Timestamp.min)]
-            for ts, row in new.iterrows():
+    def warm_start(self, days: int = 10) -> None:
+        """Replay recent history so analyst weights and the performance monitor
+        begin with evidence, then reset the books to the real account."""
+        cfg, desk = self.cfg, self.desk
+        for s, df in self.broker.bars(self.symbols, days=days).items():
+            done = compute_features(df, cfg.strategy.no_entry_first_bars).iloc[:-1]  # newest bar may be forming
+            for _, row in done.iterrows():
                 desk.on_bar(s, row)
-                last_seen[s] = ts
+            if len(done):
+                self.last_seen[s] = done.index[-1]
+        desk.portfolio = Portfolio(self.broker.equity())
+        desk.pending_entries.clear()
+        desk.pending_exits.clear()
+        desk.equity_curve.clear()
+        desk.risk.peak_equity = desk.portfolio.equity()
+        desk.risk.killed = False
+        log.info("warm start done; monitor live=%s t=%.2f", desk.monitor.live, desk.monitor.t_stat)
+
+    def step(self) -> bool:
+        """Process any newly closed bars and reconcile. Returns True if anything happened."""
+        self.market_open = self.broker.market_open()
+        if not self.market_open:
+            return False
+        now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+        progressed = False
+        for s, df in self.broker.bars(self.symbols, days=5).items():
+            f = compute_features(df, self.cfg.strategy.no_entry_first_bars)
+            closed = f[f.index + pd.Timedelta(minutes=5) <= now]
+            for ts, row in closed[closed.index > self.last_seen.get(s, pd.Timestamp.min)].iterrows():
+                self.desk.on_bar(s, row)
+                self.last_seen[s] = ts
                 progressed = True
         if progressed:
-            want = target_positions(desk)
-            have = broker.positions()
-            for s in set(want) | set(have):
-                if s in symbols:
-                    broker.market_order(s, want.get(s, 0) - have.get(s, 0))
-            log.info("equity=%.2f live=%s t=%.2f", broker.equity(), desk.monitor.live, desk.monitor.t_stat)
-        time.sleep(poll_seconds)
+            self.desk.mark_equity(now)
+            self.reconcile()
+        return progressed
+
+    def reconcile(self) -> None:
+        want = target_positions(self.desk)
+        have = self.broker.positions()
+        for s in set(want) | set(have):
+            if s in self.symbols:
+                self.broker.market_order(s, want.get(s, 0) - have.get(s, 0))
+        log.info("equity=%.2f trading_live=%s t=%.2f", self.broker.equity(), self.desk.trading_live,
+                 self.desk.monitor.t_stat)
+
+
+def run_live(symbols: list[str], cfg: TraderConfig | None = None, live: bool = False, poll_seconds: int = 20) -> None:
+    session = LiveSession(symbols, cfg, live)
+    session.warm_start()
+    while True:
+        session.step()
+        time.sleep(poll_seconds if session.market_open else 60)

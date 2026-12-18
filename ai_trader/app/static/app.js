@@ -1,0 +1,495 @@
+"use strict";
+/* AI Desk phone app. Vanilla JS, no dependencies.
+   All server data is inserted with textContent (never innerHTML): journal text
+   can contain free-form LLM reasoning. */
+
+const TOKEN_KEY = "ai-desk-token";
+let token = localStorage.getItem(TOKEN_KEY);
+let state = null;
+let tab = sessionStorage.getItem("tab") || "home";
+let pollTimer = null;
+let chartBusy = false; // finger on the chart: don't redraw under it
+let lastCurveKey = "";
+
+// ---------- tiny DOM helper ----------
+function el(tag, attrs, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") n.className = v;
+    else if (k === "style") n.style.cssText = v; // CSSOM, allowed under our strict CSP
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else n.setAttribute(k, v === true ? "" : v);
+  }
+  for (const k of kids.flat()) if (k != null && k !== false) n.append(k.nodeType ? k : String(k));
+  return n;
+}
+const $ = (id) => document.getElementById(id);
+// Like replaceChildren, but skips null/false (replaceChildren would print "null").
+const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) => k != null && k !== false));
+const svgNS = "http://www.w3.org/2000/svg";
+function s(tag, attrs) {
+  const n = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  return n;
+}
+
+// ---------- formatting ----------
+const MINUS = "\u2212";
+const money = (v, d = 2) => v == null ? "—" :
+  (v < 0 ? MINUS : "") + "$" + Math.abs(v).toLocaleString("en-US", { minimumFractionDigits: d, maximumFractionDigits: d });
+const signedMoney = (v) => v == null ? "—" : (v > 0 ? "+" : v < 0 ? MINUS : "") + money(Math.abs(v));
+const pct = (v, d = 2) => v == null ? "—" : (v > 0 ? "+" : v < 0 ? MINUS : "") + Math.abs(v).toFixed(d) + "%";
+const num = (v, d = 2) => v == null ? "—" : (v < 0 ? MINUS : "") + Math.abs(v).toFixed(d);
+const tone = (v) => v > 0 ? "up" : v < 0 ? "down" : "";
+const arrow = (v) => v > 0 ? "▲ " : v < 0 ? "▼ " : "";
+const compactMoney = (v) => Math.abs(v) >= 1e6 ? "$" + (v / 1e6).toFixed(2) + "M" : Math.abs(v) >= 1e4 ? "$" + (v / 1e3).toFixed(1) + "k" : "$" + v.toFixed(0);
+function when(iso, withDate) {
+  if (!iso) return "";
+  const d = new Date(iso.replace(" ", "T"));
+  if (isNaN(d)) return iso;
+  const t = d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  return withDate ? d.toLocaleDateString("en-US", { month: "short", day: "numeric" }) + " · " + t : t;
+}
+const shortDate = (iso) => new Date(iso.replace(" ", "T")).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+
+// ---------- API ----------
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { "Authorization": "Bearer " + token, "Content-Type": "application/json", ...(opts.headers || {}) },
+  });
+  if (res.status === 401) { showLogin("That access token was not accepted."); throw new Error("unauthorized"); }
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || res.statusText);
+  return body;
+}
+
+// ---------- login ----------
+function takeTokenFromUrl() {
+  const m = location.hash.match(/token=([^&]+)/);
+  if (m) {
+    token = decodeURIComponent(m[1]);
+    localStorage.setItem(TOKEN_KEY, token);
+    history.replaceState(null, "", location.pathname); // keep the token out of history/bookmarks
+  }
+}
+function showLogin(msg) {
+  stopPolling();
+  $("login").hidden = false;
+  const e = $("login-error");
+  e.hidden = !msg; e.textContent = msg || "";
+}
+$("login-form").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  let v = $("login-token").value.trim();
+  const m = v.match(/token=([^&\s]+)/);
+  if (m) v = decodeURIComponent(m[1]);
+  token = v;
+  localStorage.setItem(TOKEN_KEY, token);
+  $("login").hidden = true;
+  startPolling();
+});
+
+// ---------- tabs ----------
+function setTab(name) {
+  tab = name;
+  sessionStorage.setItem("tab", name);
+  for (const b of document.querySelectorAll(".tabbar button")) {
+    if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  }
+  for (const sec of document.querySelectorAll(".tab")) sec.hidden = sec.id !== "tab-" + name;
+  lastCurveKey = "";
+  if (state) render(state);
+  if (name === "backtest") pollBacktest();
+  window.scrollTo({ top: 0 });
+}
+for (const b of document.querySelectorAll(".tabbar button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+
+// ---------- polling ----------
+async function refresh() {
+  try {
+    state = await api("/api/state");
+    setBanner(state.error ? "Desk problem: " + state.error : "");
+    render(state);
+  } catch (e) {
+    if (e.message !== "unauthorized") setBanner("Can't reach the desk. Retrying… (" + e.message + ")");
+  }
+}
+function startPolling() {
+  stopPolling();
+  refresh();
+  pollTimer = setInterval(() => { if (document.visibilityState === "visible") refresh(); }, 2000);
+}
+function stopPolling() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; }
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && token) refresh(); });
+function setBanner(msg) { const b = $("banner"); b.hidden = !msg; b.textContent = msg; }
+
+// ---------- render: shared ----------
+function render(st) {
+  const chip = $("account-chip");
+  chip.className = "chip " + (st.account === "live" ? "live" : "paper");
+  chip.textContent = st.account === "demo" ? "Demo · simulated" : st.account === "live" ? "Live account" : "Paper account";
+  $("clock").textContent = when(st.clock, true);
+  const n = st.positions.length;
+  $("pos-badge").hidden = n === 0;
+  $("pos-badge").textContent = n;
+  if (tab === "home") renderHome(st);
+  else if (tab === "positions") renderPositions(st);
+  else if (tab === "agents") renderAgents(st);
+  else if (tab === "activity") renderActivity(st);
+}
+
+// ---------- render: home ----------
+function renderHome(st) {
+  const sc = $("status-card");
+  const live = st.status.capital === "live";
+  const flags = [];
+  if (st.status.killed) flags.push(el("span", { class: "flag" }, "⛔ Kill switch: " + st.status.kill_reason));
+  if (st.status.halted_today) flags.push(el("span", { class: "flag" }, "⚠ Daily loss limit hit: done for today"));
+  if (st.status.paused) flags.push(el("span", { class: "flag neutral" }, "⏸ New trades paused"));
+  fill(sc, 
+    el("div", { class: "pill " + (live ? "live" : "paper") },
+      el("span", { class: "dot " + (live ? "good" : "paper"), "aria-hidden": "true" }),
+      live ? ({ live: "Trading real money", paper: "Trading the paper account", demo: "Trading (simulated money)" })[st.account]
+           : "Shadow mode · no capital at risk"),
+    el("div", { class: "muted small" }, st.status.capital_reason),
+    flags.length ? el("div", { class: "flags" }, flags) : null,
+  );
+
+  $("hero").textContent = money(st.equity);
+  fill($("hero-sub"), 
+    el("span", { class: tone(st.day_pnl) }, arrow(st.day_pnl) + signedMoney(st.day_pnl) + " (" + pct(st.day_pnl_pct) + ")"),
+    el("span", { class: "muted" }, " today"),
+  );
+
+  const kpi = (label, value, sub, cls) => el("div", { class: "kpi" },
+    el("div", { class: "label" }, label), el("div", { class: "v " + (cls || "") }, value), el("div", { class: "s" }, sub));
+  fill($("kpis"), 
+    kpi("Total return", pct(st.total_return_pct), "since start", tone(st.total_return_pct)),
+    kpi("Drawdown", pct(-st.drawdown_pct), "from peak", st.drawdown_pct > 0 ? "down" : ""),
+    kpi("Profit per $1 costs", st.profit_per_cost == null ? "—" : num(st.profit_per_cost) + "×",
+      money(st.costs) + " paid in costs", tone(st.profit_per_cost)),
+    kpi("Trades today", String(st.trades_today), st.trades_today ? st.wins_today + " won" : st.paper_trades_total + " paper trades total"),
+  );
+
+  const key = st.equity_curve.length + ":" + (st.equity_curve.at(-1) || []).join();
+  if (key !== lastCurveKey && !chartBusy) {
+    lastCurveKey = key;
+    lineChart($("equity-chart"), st.equity_curve, { baseline: st.start_equity, baselineLabel: "Start" });
+    $("chart-caption").textContent = st.equity_curve.length ? "since " + shortDate(st.equity_curve[0][0]) : "";
+    equityTable($("equity-table").querySelector("div"), st.equity_curve);
+  }
+  renderControls(st);
+}
+
+function renderControls(st) {
+  const c = $("controls");
+  const paused = st.status.paused, paper = st.status.force_paper;
+  fill(c, 
+    el("button", { class: "btn" + (paused ? " on" : ""), onclick: () => control(paused ? "resume" : "pause") },
+      paused ? "Resume new trades" : "Pause new trades"),
+    el("button", { class: "btn" + (paper ? " on" : ""), onclick: () => control(paper ? "allow_live" : "paper") },
+      paper ? "Let the monitor decide" : "Switch to shadow mode"),
+    el("button", {
+      class: "btn danger", disabled: st.positions.length === 0 ? true : null,
+      onclick: () => confirmThen("Close all positions?",
+        `This closes ${st.positions.length} open position(s) at market and pauses new trades.`, () => control("flatten")),
+    }, "✕ Close all positions"),
+  );
+}
+
+async function control(action) {
+  try {
+    state = await api("/api/control", { method: "POST", body: JSON.stringify({ action }) });
+    lastCurveKey = "";
+    render(state);
+  } catch (e) { if (e.message !== "unauthorized") setBanner("Command failed: " + e.message); }
+}
+
+function confirmThen(title, body, fn) {
+  const d = $("confirm");
+  $("confirm-title").textContent = title;
+  $("confirm-body").textContent = body;
+  d.returnValue = "";
+  d.onclose = () => { if (d.returnValue === "ok") fn(); };
+  d.showModal();
+}
+
+// ---------- chart ----------
+function niceTicks(min, max, count) {
+  if (min === max) { min -= 1; max += 1; }
+  const raw = (max - min) / count;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((x) => x >= raw);
+  const lo = Math.floor(min / step) * step, hi = Math.ceil(max / step) * step;
+  const ticks = [];
+  for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toFixed(10));
+  return ticks;
+}
+
+function lineChart(box, pts, opts = {}) {
+  fill(box);
+  const W = box.clientWidth || 320, H = box.clientHeight || 200;
+  const m = { l: 48, r: 8, t: 10, b: 24 };
+  const pw = W - m.l - m.r, ph = H - m.t - m.b;
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, role: "img" });
+  box.append(svg);
+  if (!pts.length) {
+    const t = s("text", { x: W / 2, y: H / 2, "text-anchor": "middle", class: "empty" });
+    t.textContent = "Waiting for the first bars…";
+    svg.append(t);
+    return;
+  }
+  const vals = pts.map((p) => p[1]);
+  const lo = Math.min(...vals, opts.baseline ?? Infinity), hi = Math.max(...vals, opts.baseline ?? -Infinity);
+  const ticks = niceTicks(lo, hi, 3);
+  const y0 = ticks[0], y1 = ticks.at(-1);
+  const x = (i) => m.l + (pts.length === 1 ? pw / 2 : (i / (pts.length - 1)) * pw);
+  const y = (v) => m.t + ph - ((v - y0) / (y1 - y0)) * ph;
+  svg.setAttribute("aria-label", `Equity from ${money(vals[0], 0)} to ${money(vals.at(-1), 0)}`);
+
+  const grid = s("g", { class: "grid" }), axis = s("g", { class: "axis" });
+  for (const t of ticks) {
+    grid.append(s("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }));
+    const lbl = s("text", { x: m.l - 6, y: y(t) + 4, "text-anchor": "end" });
+    lbl.textContent = compactMoney(t);
+    axis.append(lbl);
+  }
+  const idxs = pts.length > 2 ? [0, Math.floor((pts.length - 1) / 2), pts.length - 1] : [0, pts.length - 1];
+  for (const [k, i] of idxs.entries()) {
+    const lbl = s("text", { x: x(i), y: H - 6, "text-anchor": k === 0 ? "start" : k === idxs.length - 1 ? "end" : "middle" });
+    lbl.textContent = shortDate(pts[i][0]);
+    axis.append(lbl);
+  }
+  svg.append(grid, axis);
+
+  if (opts.baseline != null) {
+    svg.append(s("line", { class: "baseline", x1: m.l, x2: W - m.r, y1: y(opts.baseline), y2: y(opts.baseline) }));
+    const bl = s("text", { class: "baseline-label", x: m.l + 4, y: y(opts.baseline) - 5 });
+    bl.textContent = opts.baselineLabel || "";
+    svg.append(bl);
+  }
+  svg.append(s("path", { class: "series", d: pts.map((p, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(p[1]).toFixed(1)).join("") }));
+  svg.append(s("circle", { class: "end-dot", cx: x(pts.length - 1), cy: y(vals.at(-1)), r: 4 }));
+
+  // crosshair + tooltip (touch and mouse)
+  const hair = s("line", { class: "crosshair", y1: m.t, y2: m.t + ph, visibility: "hidden" });
+  const dot = s("circle", { class: "hover-dot", r: 5, visibility: "hidden" });
+  svg.append(hair, dot);
+  const tip = el("div", { class: "tooltip", hidden: true });
+  box.append(tip);
+  let hideTimer = null;
+  const show = (ev) => {
+    chartBusy = true;
+    clearTimeout(hideTimer);
+    const r = svg.getBoundingClientRect();
+    const px = (ev.clientX - r.left) * (W / r.width);
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round(((px - m.l) / pw) * (pts.length - 1))));
+    const cx = x(i), cy = y(pts[i][1]);
+    hair.setAttribute("x1", cx); hair.setAttribute("x2", cx); hair.setAttribute("visibility", "visible");
+    dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.setAttribute("visibility", "visible");
+    const chg = pts[i][1] - (opts.baseline ?? pts[0][1]);
+    fill(tip, el("b", {}, money(pts[i][1])), el("br"),
+      el("span", {}, when(pts[i][0], true) + " · " + signedMoney(chg)));
+    tip.hidden = false;
+    const tw = tip.offsetWidth;
+    tip.style.left = Math.max(0, Math.min(W - tw, (cx / W) * r.width - tw / 2)) + "px";
+    tip.style.top = Math.max(-8, (cy / H) * r.height - 58) + "px";
+  };
+  const hide = (delay) => {
+    hideTimer = setTimeout(() => {
+      hair.setAttribute("visibility", "hidden"); dot.setAttribute("visibility", "hidden");
+      tip.hidden = true; chartBusy = false;
+    }, delay);
+  };
+  svg.addEventListener("pointerdown", show);
+  svg.addEventListener("pointermove", show);
+  // Touch fires pointerleave right after pointerup; only a mouse should hide on leave.
+  svg.addEventListener("pointerleave", (e) => { if (e.pointerType === "mouse") hide(0); });
+  svg.addEventListener("pointerup", (e) => hide(e.pointerType === "mouse" ? 0 : 1800));
+  svg.addEventListener("pointercancel", () => hide(0));
+}
+
+function equityTable(box, pts) {
+  const byDay = new Map();
+  for (const [t, v] of pts) byDay.set(t.slice(0, 10), v);
+  const rows = [...byDay.entries()].slice(-30).reverse();
+  const withChg = rows.map(([d, v], i) => [d, v, rows[i + 1] ? v - rows[i + 1][1] : null]);
+  fill(box, el("table", {},
+    el("thead", {}, el("tr", {}, el("th", {}, "Day"), el("th", { class: "r" }, "Close"), el("th", { class: "r" }, "Change"))),
+    el("tbody", {}, withChg.map(([d, v, c]) => el("tr", {},
+      el("td", {}, shortDate(d)), el("td", { class: "r" }, money(v)),
+      el("td", { class: "r " + tone(c) }, c == null ? "—" : signedMoney(c)))))));
+}
+
+// ---------- render: positions ----------
+function renderPositions(st) {
+  const box = $("positions");
+  if (!st.positions.length) {
+    fill(box, el("div", { class: "card empty-state" },
+      el("div", { class: "big", "aria-hidden": "true" }, "○"),
+      el("p", {}, "No open positions."),
+      el("p", { class: "muted small" }, st.status.paused ? "New trades are paused." : "The desk is watching for setups.")));
+    return;
+  }
+  fill(box, ...st.positions.map((p) => {
+    const span = p.target - p.stop;
+    const at = (v) => Math.max(0, Math.min(100, ((v - p.stop) / span) * 100));
+    return el("div", { class: "card" },
+      el("div", { class: "pos-head" },
+        el("div", {},
+          el("div", { class: "pos-sym" }, p.symbol),
+          el("div", { class: "pos-tags" },
+            el("span", { class: "chip" }, p.side === "long" ? "▲ Long" : "▼ Short"),
+            el("span", { class: "chip" }, p.qty.toLocaleString() + " sh"),
+            p.paper ? el("span", { class: "chip paper" }, "Paper") : null)),
+        el("div", { class: "pos-pnl " + tone(p.upnl) },
+          signedMoney(p.upnl), el("small", {}, (p.r >= 0 ? "+" : MINUS) + Math.abs(p.r).toFixed(2) + "R · since " + when(p.since)))),
+      el("div", { class: "pos-range" },
+        el("div", { class: "meter", role: "img", "aria-label": `Price ${p.mark} between stop ${p.stop} and target ${p.target}` },
+          el("div", { class: "tick", style: `left:${at(p.entry)}%` }),
+          el("div", { class: "marker", style: `left:${at(p.mark)}%` })),
+        el("div", { class: "scale" },
+          el("span", {}, "Stop " + p.stop.toFixed(2)),
+          el("span", {}, "Now " + p.mark.toFixed(2)),
+          el("span", {}, "Target " + p.target.toFixed(2)))));
+  }));
+}
+
+// ---------- render: agents ----------
+function renderAgents(st) {
+  const tier = (ico, name, sub) => el("li", {}, el("div", { class: "tier-ico", "aria-hidden": "true" }, ico),
+    el("div", {}, el("div", { class: "tier-name" }, name), el("div", { class: "tier-sub" }, sub)));
+  const best = [...st.analysts].sort((a, b) => b.weight - a.weight)[0];
+  const rej = Object.entries(st.rejections)[0];
+  const rv = st.reviewer;
+  fill($("tiers"), 
+    tier("👁", "Tier 1 · Analysts", `${st.analysts.length} specialists + regime detector` + (best ? ` · most trusted: ${best.name.replace("_", " ")}` : "")),
+    tier("♟", "Tier 2 · Strategist", "Fuses signals; re-weights analysts as their calls are graded"),
+    tier("🛡", "Tier 3 · Risk manager", rej ? `Most common veto: ${rej[0]} (${rej[1]})` : "Sizing, cost hurdle, loss limits"),
+    tier("✦", "Tier 3b · Claude reviewer", rv.enabled ? `${rv.calls} reviews · ${rv.vetoes} vetoes · ${money(rv.spent)} of ${money(rv.budget)}` : "Off"),
+    tier("⚖", "Tier 4 · Performance monitor", st.status.capital_reason),
+  );
+
+  const [, wmax] = st.weight_range;
+  fill($("analysts"), ...st.analysts.map((a) => el("div", { class: "meter-row" },
+    el("span", { class: "name" }, a.name.replace("_", " ")),
+    el("span", { class: "fig" }, a.weight.toFixed(2) + "×", el("small", {}, "edge " + (a.edge >= 0 ? "+" : MINUS) + Math.abs(a.edge).toFixed(3))),
+    el("div", { class: "meter", role: "img", "aria-label": `${a.name} weight ${a.weight}` },
+      el("div", { class: "fill", style: `width:${(a.weight / wmax) * 100}%` }),
+      el("div", { class: "tick", style: `left:${(1 / wmax) * 100}%` })))));
+
+  const mo = st.monitor, lo = -3, hi = 3;
+  const at = (v) => ((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * 100;
+  fill($("monitor"), 
+    el("p", { class: "muted small" }, `Goes live when the t-score reaches ${mo.resume_t}; returns to paper at ${mo.pause_t} or below.`),
+    el("div", { class: "meter", role: "img", "aria-label": `t-score ${mo.t}` },
+      el("div", { class: "tick", style: `left:${at(mo.pause_t)}%` }),
+      el("div", { class: "tick", style: `left:${at(mo.resume_t)}%` }),
+      el("div", { class: "marker", style: `left:${at(mo.t ?? 0)}%` })),
+    el("div", { class: "scale" }, el("span", {}, "−3"), el("span", {}, "paper ← 0"), el("span", {}, mo.resume_t + " → live"), el("span", {}, "+3")),
+    el("div", { class: "kv", style: "margin-top:14px" },
+      el("span", {}, "t-score"), el("span", {}, num(mo.t)),
+      el("span", {}, "Avg result per trade (after costs)"), el("span", {}, (mo.expectancy_r >= 0 ? "+" : MINUS) + Math.abs(mo.expectancy_r).toFixed(3) + "R"),
+      el("span", {}, "Trades in window"), el("span", {}, `${mo.n}`),
+      el("span", {}, "Real-money trades"), el("span", {}, String(st.trades_total)),
+      el("span", {}, "Paper trades"), el("span", {}, String(st.paper_trades_total))));
+
+  const rejs = Object.entries(st.rejections);
+  fill($("rejections"), rejs.length
+    ? el("div", { class: "kv" }, rejs.flatMap(([k, v]) => [el("span", {}, k), el("span", {}, v.toLocaleString())]))
+    : el("p", { class: "muted" }, "Nothing rejected yet."));
+}
+
+// ---------- render: activity ----------
+function describe(e) {
+  const paper = e.event.startsWith("SHADOW");
+  const tag = paper ? " (paper)" : "";
+  if (e.event.endsWith("ENTRY")) {
+    const long = e.qty > 0;
+    return { ico: long ? "↗" : "↘", title: `${long ? "Bought" : "Shorted"} ${Math.abs(e.qty)} ${e.symbol} @ ${Number(e.price).toFixed(2)}${tag}`, why: e.why };
+  }
+  if (e.event.endsWith("EXIT")) {
+    return { ico: e.net_pnl > 0 ? "✓" : "✕", title: `Closed ${e.symbol}${tag}`, why: `${e.reason} · ${e.r >= 0 ? "+" : MINUS}${Math.abs(e.r)}R`, amt: e.net_pnl };
+  }
+  if (e.event === "VETO") return { ico: "⛔", title: `Claude vetoed ${e.symbol}`, why: e.why };
+  if (e.event === "OPERATOR") {
+    const names = { pause: "You paused new trades", resume: "You resumed trading", paper: "You switched to shadow mode",
+      allow_live: "You handed capital decisions back to the monitor", flatten: `You closed all positions (${e.closed})` };
+    return { ico: "⚙", title: names[e.action] || e.action };
+  }
+  return { ico: "•", title: e.event + " " + e.symbol };
+}
+function renderActivity(st) {
+  const feed = $("feed");
+  if (!st.journal.length) { fill(feed, el("li", {}, el("span"), el("span", { class: "muted" }, "No activity yet."))); return; }
+  fill(feed, ...st.journal.map((e) => {
+    const d = describe(e);
+    return el("li", {},
+      el("div", { class: "ev-ico", "aria-hidden": "true" }, d.ico),
+      el("div", {}, el("div", { class: "ev-title" }, d.title), d.why ? el("div", { class: "ev-why" }, d.why) : null),
+      el("div", { style: "text-align:right" },
+        d.amt != null ? el("div", { class: "ev-amt " + tone(d.amt) }, signedMoney(d.amt)) : null,
+        el("div", { class: "ev-time" }, when(e.time))));
+  }));
+}
+
+// ---------- backtest ----------
+const form = $("bt-form");
+for (const inp of form.querySelectorAll("input[type=range]")) {
+  const out = $("o-" + inp.name);
+  const upd = () => { out.textContent = inp.name === "trend_strength" ? (+inp.value).toFixed(1) : inp.value; };
+  inp.addEventListener("input", upd); upd();
+}
+form.addEventListener("submit", async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(form);
+  const body = { days: +f.get("days"), symbols: +f.get("symbols"), trend_strength: +f.get("trend_strength"),
+    seed: +f.get("seed"), monitor: f.get("monitor") === "on" };
+  try { await api("/api/backtest", { method: "POST", body: JSON.stringify(body) }); pollBacktest(); }
+  catch (e) { if (e.message !== "unauthorized") fill($("bt-result"), el("p", { class: "error" }, e.message)); }
+});
+let btTimer = null;
+async function pollBacktest() {
+  clearTimeout(btTimer);
+  let j;
+  try { j = await api("/api/backtest"); } catch { return; }
+  const box = $("bt-result");
+  $("bt-run").disabled = j.status === "running";
+  if (j.status === "running") {
+    fill(box, el("div", { class: "card", style: "display:flex;gap:12px;align-items:center" },
+      el("div", { class: "spinner", role: "status", "aria-label": "Running" }), "Running backtest…"));
+    if (tab === "backtest") btTimer = setTimeout(pollBacktest, 1000);
+  } else if (j.status === "error") {
+    fill(box, el("div", { class: "card error" }, "Backtest failed: " + j.error));
+  } else if (j.status === "done") {
+    const m = j.result.metrics;
+    const kpi = (label, value, cls) => el("div", { class: "kpi" }, el("div", { class: "label" }, label), el("div", { class: "v " + (cls || "") }, value));
+    const chart = el("div", { class: "chart" });
+    fill(box, 
+      el("div", { class: "kpi-grid" },
+        kpi("Net return", pct(m.total_return_pct), tone(m.total_return_pct)),
+        kpi("Buy & hold", pct(m.buy_and_hold_return_pct), tone(m.buy_and_hold_return_pct)),
+        kpi("Max drawdown", pct(-m.max_drawdown_pct), m.max_drawdown_pct > 0 ? "down" : ""),
+        kpi("Sharpe", num(m.sharpe)),
+        kpi("Real trades", String(m.trades)),
+        kpi("Win rate", m.win_rate_pct == null ? "—" : m.win_rate_pct + "%"),
+        kpi("Profit per $1 costs", num(m.profit_per_dollar_of_costs) + "×", tone(m.profit_per_dollar_of_costs)),
+        kpi("Paper trades", String(m.shadow_trades))),
+      el("div", { class: "card" }, el("h2", {}, "Equity"), chart,
+        el("p", { class: "muted small note" },
+          `${j.params.days} days · ${j.params.symbols} symbols · trend ${j.params.trend_strength} · seed ${j.params.seed} · monitor ${j.params.monitor ? "on" : "off"}. ` +
+          `Costs paid ${money(m.total_costs)}. Paper trades kept ${signedMoney(m.shadow_net_pnl)} off the account.`)));
+    lineChart(chart, j.result.equity_curve, { baseline: m.start_equity, baselineLabel: "Start" });
+  } else {
+    fill(box);
+  }
+}
+
+// ---------- boot ----------
+window.addEventListener("resize", () => { lastCurveKey = ""; if (state && tab === "home") renderHome(state); });
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
+takeTokenFromUrl();
+setTab(tab);
+if (token) startPolling(); else showLogin();

@@ -1,0 +1,143 @@
+"""HTTP server for the phone app (a PWA): static shell + token-protected JSON API.
+
+Security model:
+* Every /api route needs the access token (Authorization: Bearer <token>).
+  The static shell contains no data and is public so it can be installed/cached.
+* The token comes from AI_TRADER_TOKEN, or is generated once and stored in
+  ~/.ai_trader/token (mode 600) so a phone's saved app keeps working.
+* Binds to 127.0.0.1 unless you pass --host. To reach it from a phone, use a
+  private network such as Tailscale (which also gives you HTTPS), or your home
+  Wi-Fi. Don't port-forward it to the open internet.
+* Controls from the phone can only REDUCE risk (pause, paper only, flatten).
+"""
+
+from __future__ import annotations
+
+import hmac
+import os
+import secrets
+from pathlib import Path
+
+from starlette.applications import Starlette
+from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.requests import Request
+from starlette.responses import FileResponse, JSONResponse
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
+
+from .runner import BacktestJobs, DeskRunner
+
+STATIC = Path(__file__).parent / "static"
+
+
+def load_token() -> str:
+    tok = os.environ.get("AI_TRADER_TOKEN")
+    if tok:
+        return tok
+    path = Path.home() / ".ai_trader" / "token"
+    if path.exists():
+        return path.read_text().strip()
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    tok = secrets.token_urlsafe(24)
+    path.write_text(tok)
+    path.chmod(0o600)
+    return tok
+
+
+class SecurityHeaders(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        resp = await call_next(request)
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Referrer-Policy"] = "no-referrer"  # the login link carries the token
+        resp.headers["X-Frame-Options"] = "DENY"
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
+            "connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'"
+        )
+        if request.url.path.startswith("/api/"):
+            resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+
+def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None) -> Starlette:
+    jobs = jobs or BacktestJobs()
+
+    def authorized(request: Request) -> bool:
+        header = request.headers.get("authorization", "")
+        given = header[7:] if header.lower().startswith("bearer ") else ""
+        return bool(given) and hmac.compare_digest(given.encode(), token.encode())
+
+    def guard(handler):
+        async def wrapped(request: Request):
+            if not authorized(request):
+                return JSONResponse({"error": "unauthorized"}, status_code=401)
+            return await handler(request)
+        return wrapped
+
+    async def state(request: Request):
+        return JSONResponse(runner.snapshot())
+
+    async def control(request: Request):
+        try:
+            body = await request.json()
+            return JSONResponse(runner.command(str(body.get("action", ""))))
+        except (ValueError, AttributeError) as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    async def backtest(request: Request):
+        if request.method == "GET":
+            return JSONResponse(jobs.get())
+        try:
+            return JSONResponse(jobs.start(await request.json()))
+        except (ValueError, TypeError, AttributeError) as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+        except RuntimeError as e:
+            return JSONResponse({"error": str(e)}, status_code=409)
+
+    def page(name: str, media_type: str | None = None, cache: str = "no-cache"):
+        async def serve(request: Request):
+            return FileResponse(STATIC / name, media_type=media_type, headers={"Cache-Control": cache})
+        return serve
+
+    routes = [
+        Route("/", page("index.html")),
+        Route("/sw.js", page("sw.js", "text/javascript")),  # served from / so it can control the whole app
+        Route("/manifest.webmanifest", page("manifest.webmanifest", "application/manifest+json")),
+        Route("/api/state", guard(state)),
+        Route("/api/control", guard(control), methods=["POST"]),
+        Route("/api/backtest", guard(backtest), methods=["GET", "POST"]),
+        Mount("/static", StaticFiles(directory=STATIC)),
+    ]
+    return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])
+
+
+def serve(runner: DeskRunner, host: str = "127.0.0.1", port: int = 8000) -> None:
+    import socket
+
+    import uvicorn
+
+    token = load_token()
+    runner.start()
+    shown = host
+    if host in ("0.0.0.0", "::"):
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.connect(("10.255.255.255", 1))
+                shown = s.getsockname()[0]
+        except OSError:
+            shown = "<this-computer's-ip>"
+    url = f"http://{shown}:{port}/#token={token}"
+    print("\n  AI Desk is running.")
+    print(f"  Open on your phone:  {url}")
+    print("  Then use 'Add to Home Screen' to install it as an app.")
+    try:
+        import qrcode  # optional
+
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.print_ascii(invert=True)
+    except ImportError:
+        print("  (pip install qrcode to show a scannable QR code here)")
+    print()
+    uvicorn.run(create_app(runner, token), host=host, port=port, log_level="warning")

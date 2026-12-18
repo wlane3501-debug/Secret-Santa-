@@ -54,6 +54,14 @@ class Desk:
         self.journal: list[dict] = []
         self._bar_index: dict[str, int] = {}
         self._day = None
+        # Operator controls (e.g. from the phone app). They can only reduce risk.
+        self.paused = False  # no new entries; open positions are still managed
+        self.force_paper = False  # new entries go to the shadow book regardless of the monitor
+
+    @property
+    def trading_live(self) -> bool:
+        """New entries use real capital only if the monitor allows AND the operator hasn't forced paper."""
+        return self.monitor.live and not self.force_paper
 
     # -- fills ------------------------------------------------------------
     def _slip(self, price: float, side: int) -> float:
@@ -66,7 +74,7 @@ class Desk:
         stop, target = o.stop + shift, o.target + shift
         comm = commission(o.qty, self.cfg.costs)
         agents = {s.agent: round(s.score, 3) for s in o.proposal.signals} if o.proposal else {}
-        shadow = not self.monitor.live
+        shadow = not self.trading_live
         pos = Position(o.symbol, o.qty, px, stop, target, abs(px - stop), row.name, comm, px, agents, shadow)
         self.portfolio.open(pos, px, comm, abs(px - row.open) * abs(o.qty))
         self._log(row.name, o.symbol, "SHADOW ENTRY" if shadow else "ENTRY", qty=o.qty, price=round(px, 4), stop=round(stop, 4),
@@ -151,12 +159,14 @@ class Desk:
             self.pending_entries.clear()
 
     def _consider(self, proposal, row: pd.Series) -> None:
+        if self.paused:
+            return
         decision = self.risk.review(proposal, row, self.portfolio)
         if not decision.approved:
             return
         order = decision.order
         # Never pay for an LLM opinion on a paper (shadow) trade.
-        if self.monitor.live and self.reviewer.wants(proposal):
+        if self.trading_live and self.reviewer.wants(proposal):
             today = {"trades_closed_today": sum(1 for t in self.portfolio.trades if t.exit_time.normalize() == row.session),
                      "equity": round(self.portfolio.equity(), 2), "loss_streak": self.risk.loss_streak}
             rv = self.reviewer.review(proposal, row, today)
@@ -171,6 +181,18 @@ class Desk:
                     return
             order.reason += f" | CRO: {rv.reasoning}"
         self.pending_entries[order.symbol] = order
+
+    def flatten_all(self, ts: pd.Timestamp, reason: str = "operator flatten") -> int:
+        """Close every position at its last mark, cancel pending orders, and pause new entries."""
+        self.pending_entries.clear()
+        self.pending_exits.clear()
+        self.paused = True
+        positions = list(self.portfolio.all_positions())
+        row = pd.Series(dtype=float, name=ts)
+        for s in positions:
+            self._exit(s, self.portfolio.marks[s], row, reason)
+        self._log(ts, "*", "OPERATOR", action="flatten", closed=len(positions))
+        return len(positions)
 
     def mark_equity(self, ts: pd.Timestamp) -> None:
         self.equity_curve.append((ts, self.portfolio.equity()))

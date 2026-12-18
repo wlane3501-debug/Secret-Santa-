@@ -5,6 +5,9 @@
     python -m ai_trader backtest --walk-forward 4 --out results/
     python -m ai_trader backtest --llm --llm-budget 2  # add the Claude reviewer
     python -m ai_trader paper --symbols AAPL,MSFT      # Alpaca paper account
+    python -m ai_trader app                            # phone app, simulated demo desk
+    python -m ai_trader app --host 0.0.0.0             # reachable from your phone on Wi-Fi
+    python -m ai_trader app --alpaca --symbols AAPL,MSFT
 """
 
 from __future__ import annotations
@@ -58,7 +61,16 @@ def main(argv=None) -> None:
     pp.add_argument("--symbols", required=True)
     pp.add_argument("--live", action="store_true", help="REAL MONEY: also needs AI_TRADER_ALLOW_LIVE=yes")
 
-    for p in (bt, pp):
+    ap_ = sub.add_parser("app", help="run the phone-friendly web app")
+    ap_.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to allow other devices on your network")
+    ap_.add_argument("--port", type=int, default=8000)
+    ap_.add_argument("--alpaca", action="store_true", help="drive an Alpaca account instead of the demo market")
+    ap_.add_argument("--symbols", default="AAPL,MSFT,NVDA", help="with --alpaca")
+    ap_.add_argument("--live", action="store_true", help="REAL MONEY (with --alpaca): also needs AI_TRADER_ALLOW_LIVE=yes")
+    ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
+    ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
+
+    for p in (bt, pp, ap_):
         p.add_argument("--equity", type=float, default=100_000)
         p.add_argument("--no-monitor", action="store_true", help="disable the performance monitor")
         p.add_argument("--llm", action="store_true", help="enable the Claude risk reviewer")
@@ -68,6 +80,17 @@ def main(argv=None) -> None:
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(asctime)s %(message)s")
     cfg = _cfg(args)
+
+    if args.cmd == "app":
+        from .app.runner import DeskRunner
+        from .app.server import serve
+
+        if args.alpaca:
+            runner = DeskRunner("alpaca", [x.strip().upper() for x in args.symbols.split(",")], cfg, live=args.live)
+        else:
+            runner = DeskRunner("demo", cfg=cfg, speed=args.speed, trend_strength=args.trend_strength)
+        serve(runner, args.host, args.port)
+        return
 
     if args.cmd == "paper":
         from .live import run_live

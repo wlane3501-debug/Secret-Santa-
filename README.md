@@ -84,6 +84,42 @@ documented v2 REST API but has not been exercised against a real account yet, so
 run it on paper first. Live stops are executed at the next bar reconciliation,
 not intrabar, so expect fills somewhat worse than the backtest.
 
+## Phone app
+
+The desk comes with a phone-friendly web app (a PWA: install it from the browser
+with **Add to Home Screen** and it opens full-screen like a native app).
+
+```bash
+python -m ai_trader app                    # demo desk on a simulated market
+python -m ai_trader app --host 0.0.0.0     # reachable from your phone on the same Wi-Fi
+python -m ai_trader app --alpaca --symbols AAPL,MSFT --host 0.0.0.0   # your Alpaca paper account
+```
+
+The terminal prints a link like `http://192.168.1.20:8000/#token=…`. Open it on
+your phone (or `pip install qrcode` to get a scannable QR code), then add it to
+your home screen.
+
+| Tab | What you see |
+|---|---|
+| Home | Whether real capital is in use and why, equity, today's P&L, return, drawdown, profit per $1 of costs, touch-to-inspect equity chart (with a table view), controls |
+| Positions | Each open trade with P&L, R-multiple and where price sits between stop and target |
+| Agents | The chain of command live: learned analyst weights, the performance monitor's t-score against its go-live/go-paper thresholds, risk-manager vetoes, Claude reviewer spend |
+| Activity | Every entry, exit, veto and operator action, newest first |
+| Test | Run a backtest from your phone |
+
+**Controls can only reduce risk:** pause new trades, switch to shadow mode (no
+capital at risk), or close all positions. There is deliberately no "go live"
+button: real capital is only used when the performance monitor has evidence of an
+edge.
+
+**Security.** The API needs the access token (kept in `~/.ai_trader/token`, or set
+`AI_TRADER_TOKEN`); the token travels in the link's `#fragment`, which browsers
+never send to servers or logs. The server listens only on this computer unless
+you pass `--host`. To use it away from home, put the computer and phone on a
+private network such as Tailscale (which also gives you HTTPS). Never port-forward
+it to the open internet. Over plain `http://` on Wi-Fi, iPhone home-screen
+install works; Android's full install and offline caching need HTTPS.
+
 ## What the report tells you
 
 `profit_per_dollar_of_costs` is the headline efficiency number: net profit
