@@ -1,0 +1,5 @@
+numpy>=1.26
+pandas>=2.1
+requests>=2.31
+anthropic>=2.22  # optional: only for the Claude reviewer
+pytest>=8

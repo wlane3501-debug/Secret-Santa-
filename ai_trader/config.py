@@ -1,0 +1,89 @@
+"""Central configuration for the trading desk.
+
+Every number that changes risk or behaviour lives here so it can be reviewed in
+one place. Defaults are deliberately conservative.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+
+@dataclass
+class CostConfig:
+    """Trading frictions. Underestimating these is the #1 way backtests lie."""
+
+    commission_per_share: float = 0.005
+    min_commission: float = 1.00
+    slippage_bps: float = 2.0  # paid on every fill, each side
+
+
+@dataclass
+class RiskConfig:
+    starting_equity: float = 100_000.0
+    risk_per_trade: float = 0.005  # 0.5% of equity at risk per trade (to the stop)
+    max_position_pct: float = 0.25  # max notional per position, fraction of equity
+    max_gross_exposure: float = 1.0  # sum of |notional| / equity
+    max_open_positions: int = 4
+    max_trades_per_day: int = 6  # per symbol
+    daily_loss_limit: float = 0.02  # stop trading for the day after -2%
+    max_drawdown: float = 0.10  # kill switch: halt everything after -10% from peak
+    min_reward_risk: float = 1.5
+    cost_hurdle: float = 3.0  # expected profit at target must be >= 3x round-trip costs
+    losing_streak_for_cooldown: int = 3  # halve size after N consecutive losses
+    max_vol_ratio: float = 3.0  # skip entries when short-term vol is 3x its norm
+    allow_short: bool = True
+
+
+@dataclass
+class StrategyConfig:
+    entry_threshold: float = 0.35  # |weighted consensus| needed to propose a trade
+    exit_threshold: float = 0.30  # opposite consensus that forces an exit
+    min_agreement: float = 0.60  # share of weighted conviction that must agree
+    stop_atr: float = 1.5
+    target_atr: float = 3.0
+    trail_atr: float = 2.0
+    breakeven_at_r: float = 1.0  # move stop to entry once trade is +1R
+    no_entry_first_bars: int = 6  # let the opening range form (30 min on 5m bars)
+    no_entry_last_bars: int = 12  # no new risk in the last hour: targets need time to work
+    learning_rate: float = 2.0  # online re-weighting speed of analyst agents
+    learning_horizon: int = 6  # bars ahead used to grade each analyst signal
+    min_weight: float = 0.25
+    max_weight: float = 3.0
+
+
+@dataclass
+class MonitorConfig:
+    """Performance Monitor: only risk real money while the desk shows an edge."""
+
+    enabled: bool = True
+    window: int = 60  # rolling trades (live + shadow) used to judge the edge
+    min_trades: int = 30  # evidence needed before any switch
+    # Decisions use the t-statistic of mean net R (mean / standard error), so the
+    # monitor reacts to evidence, not to a lucky or unlucky streak.
+    resume_t: float = 1.5  # go live only when the edge is statistically convincing
+    pause_t: float = 0.0  # go to shadow as soon as the rolling edge is not positive
+    start_in_shadow: bool = True  # prove it on paper first
+
+
+@dataclass
+class LLMConfig:
+    """Optional Claude reviewer (top-tier 'chief risk officer')."""
+
+    enabled: bool = False
+    model: str = "claude-opus-5-5"
+    min_conviction: float = 0.55  # only escalate strong proposals: keeps spend low
+    budget_usd: float = 5.00  # hard cap on LLM spend per run/session
+    input_cost_per_mtok: float = 4.00
+    output_cost_per_mtok: float = 20.00
+    fail_open: bool = False  # if the API errors: False = skip the trade
+
+
+@dataclass
+class TraderConfig:
+    costs: CostConfig = field(default_factory=CostConfig)
+    risk: RiskConfig = field(default_factory=RiskConfig)
+    strategy: StrategyConfig = field(default_factory=StrategyConfig)
+    monitor: MonitorConfig = field(default_factory=MonitorConfig)
+    llm: LLMConfig = field(default_factory=LLMConfig)
+    bars_per_day: int = 78  # 5-minute bars in a 6.5h US session

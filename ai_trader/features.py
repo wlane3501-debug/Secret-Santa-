@@ -1,0 +1,82 @@
+"""Causal feature engineering.
+
+Every column at row i uses only data from rows <= i, so agents reading row i
+never see the future. tests/test_no_lookahead.py enforces this.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def _rsi(close: pd.Series, n: int = 14) -> pd.Series:
+    d = close.diff()
+    up = d.clip(lower=0).ewm(alpha=1 / n, adjust=False).mean()
+    dn = (-d.clip(upper=0)).ewm(alpha=1 / n, adjust=False).mean()
+    rs = up / dn.replace(0, np.nan)
+    return (100 - 100 / (1 + rs)).fillna(50)
+
+
+def _atr(df: pd.DataFrame, n: int = 14) -> pd.Series:
+    prev = df["close"].shift()
+    tr = pd.concat(
+        [df["high"] - df["low"], (df["high"] - prev).abs(), (df["low"] - prev).abs()], axis=1
+    ).max(axis=1)
+    return tr.ewm(alpha=1 / n, adjust=False).mean()
+
+
+def _adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
+    up = df["high"].diff()
+    dn = -df["low"].diff()
+    plus_dm = np.where((up > dn) & (up > 0), up, 0.0)
+    minus_dm = np.where((dn > up) & (dn > 0), dn, 0.0)
+    atr = _atr(df, n)
+    plus_di = 100 * pd.Series(plus_dm, index=df.index).ewm(alpha=1 / n, adjust=False).mean() / atr
+    minus_di = 100 * pd.Series(minus_dm, index=df.index).ewm(alpha=1 / n, adjust=False).mean() / atr
+    dx = 100 * (plus_di - minus_di).abs() / (plus_di + minus_di).replace(0, np.nan)
+    return dx.ewm(alpha=1 / n, adjust=False).mean().fillna(0)
+
+
+def compute_features(df: pd.DataFrame, opening_range_bars: int = 6) -> pd.DataFrame:
+    f = df.copy()
+    session = f.index.normalize()
+    f["session"] = session
+    f["bar_of_day"] = f.groupby(session).cumcount()
+    f["bars_in_day"] = f.groupby(session)["close"].transform("size")  # known schedule, not price data
+    close = f["close"]
+    f["ret1"] = close.pct_change().fillna(0)
+
+    f["ema_fast"] = close.ewm(span=9, adjust=False).mean()
+    f["ema_slow"] = close.ewm(span=21, adjust=False).mean()
+    f["ema_trend"] = close.ewm(span=50, adjust=False).mean()
+    f["rsi"] = _rsi(close)
+    f["atr"] = _atr(f)
+    f["adx"] = _adx(f)
+
+    tp = (f["high"] + f["low"] + f["close"]) / 3
+    f["vwap"] = (tp * f["volume"]).groupby(session).cumsum() / f["volume"].groupby(session).cumsum()
+    f["vwap_dev"] = (close - f["vwap"]) / f["atr"]
+
+    f["rv"] = f["ret1"].rolling(30, min_periods=10).std()
+    f["vol_ratio"] = (f["rv"] / f["rv"].rolling(300, min_periods=30).mean()).fillna(1.0)
+    f["roc"] = (close / close.shift(12) - 1) / (f["rv"] * np.sqrt(12))
+
+    mid = close.rolling(20, min_periods=10).mean()
+    sd = close.rolling(20, min_periods=10).std()
+    f["bb_pos"] = ((close - mid) / (2 * sd)).clip(-2, 2)
+
+    f["rel_volume"] = f["volume"] / f["volume"].rolling(30, min_periods=5).mean()
+    signed = np.sign(f["ret1"]) * f["volume"]
+    f["flow"] = signed.rolling(10, min_periods=3).sum() / f["volume"].rolling(10, min_periods=3).sum()
+
+    # Opening range: only published once the range has finished forming.
+    g = f.groupby(session)
+    run_high = g["high"].cummax()
+    run_low = g["low"].cummin()
+    done = f["bar_of_day"] >= opening_range_bars - 1
+    or_high = run_high.where(f["bar_of_day"] == opening_range_bars - 1)
+    or_low = run_low.where(f["bar_of_day"] == opening_range_bars - 1)
+    f["or_high"] = or_high.groupby(session).ffill().where(done)
+    f["or_low"] = or_low.groupby(session).ffill().where(done)
+    return f.replace([np.inf, -np.inf], np.nan)
