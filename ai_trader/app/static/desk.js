@@ -410,6 +410,14 @@ const Desk = (() => {
         el("div", { class: "kpi-grid" }, ["short_builders", "inverse_etf"].filter((k) => rp[k]).map((k) => el("div", { class: "kpi" },
           el("div", { class: "s" }, rp[k].label), el("div", { class: "v " + tone(rp[k].return_pct) }, pct(rp[k].return_pct, 1)),
           el("div", { class: "s" }, `${rp[k].n_trades} bets · ${rp[k].win_rate == null ? "—" : rp[k].win_rate + "% won"}` + (rp[k].open ? ` · OPEN since ${rp[k].open.since} (${pct(rp[k].open.return_pct)})` : " · no bet open now"))))),
+        (() => {
+          const legs = ["short_builders", "inverse_etf"].filter((k) => rp[k]);
+          if (!legs.length) return null;
+          const lost = legs.every((k) => rp[k].return_pct < 0);
+          return el("p", { class: "verdict" }, lost
+            ? "What the practice shows so far: on this history, betting against housing lost money. Crashes are hard to time; sharp rallies inside a falling market keep hitting the stop-loss, and housing stocks rose for most of these years. Treat a high gauge as a reason to cut risk and avoid housing stocks, not as a sure bet."
+            : "What the practice shows so far: on this history the rules made money, but most of it came from one or two crashes. A few big wins and many small losses is normal for this kind of bet.");
+        })(),
         el("div", { class: "chart", id: "house-replay" }),
         el("div", { class: "legend-row" }, legendKey("--series-1", "Short home builders"), legendKey("--series-2", "Inverse real-estate ETF"), legendKey("--text-secondary", "Buy & hold home builders")),
         rp.short_builders && rp.short_builders.episodes.length ? el("table", { class: "grid-table" },

@@ -242,13 +242,17 @@ dollars scale. The UI says this rather than inventing differences.
     and mortgage delinquencies, each applied with a publication lag.
 
   Each signal is a percentile of its own history up to that day, so the gauge never uses future data.
-* **The paper playbook.** It opens after 5 days at 65 or above, closes below 50, and has a 15% stop
-  and a 20-day cooldown. It is replayed over all available history with two ways to bet:
+* **The paper playbook.** It opens after 5 days at 65 or above while builders trade below their 200-day
+  average. It closes below 50 or when that downtrend ends, and has a 15% stop and a 20-day cooldown. It is replayed over all available history with two ways to bet:
   * shorting ITB, which needs a margin account;
   * buying the inverse real-estate ETF SRS, which works in a cash account.
 
   Results are shown for the 2007–09 bust, COVID and the 2022 rate shock, next to a plain-English
   table of the ways people profit from a housing crash and the catch with each.
+* **Result on real data (2007–2026), checked Dec 2026:** the rules lost money. Shorting builders
+  lost about 80% and the inverse ETF about 86%, while home builders rose about 440%. A grid of 48
+  entry and stop settings all lost too. Bear-market rallies keep hitting the stop-loss, and the data
+  starts after the 2006–07 decline had begun. The gauge is best used as a warning to cut risk.
 * This is paper practice only. Leveraged inverse ETFs lose value in choppy markets, and shorting
   can lose more than you put in.
 
