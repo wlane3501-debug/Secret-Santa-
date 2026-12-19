@@ -60,10 +60,10 @@ class AlpacaBroker:
     def market_open(self) -> bool:
         return bool(self._get(f"{self.base}/v2/clock")["is_open"])
 
-    def positions(self) -> dict[str, int]:
-        return {p["symbol"]: int(float(p["qty"])) for p in self._get(f"{self.base}/v2/positions")}
+    def positions(self) -> dict[str, float]:
+        return {p["symbol"]: float(p["qty"]) for p in self._get(f"{self.base}/v2/positions")}
 
-    def market_order(self, symbol: str, qty: int) -> None:
+    def market_order(self, symbol: str, qty: float) -> None:
         if qty == 0:
             return
         body = {"symbol": symbol, "qty": str(abs(qty)), "side": "buy" if qty > 0 else "sell",
@@ -72,12 +72,14 @@ class AlpacaBroker:
         r.raise_for_status()
         log.info("order sent: %s", body)
 
-    def bars(self, symbols: list[str], days: int = 7) -> dict[str, pd.DataFrame]:
-        start = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+    def bars(self, symbols: list[str], days: int = 7, end: datetime | None = None) -> dict[str, pd.DataFrame]:
+        """5-minute regular-session bars for the `days` calendar days before `end` (default now)."""
+        end = end or datetime.now(timezone.utc)
+        start = (end - timedelta(days=days)).isoformat()
         out: dict[str, list] = {s: [] for s in symbols}
         token = None
         while True:
-            params = {"symbols": ",".join(symbols), "timeframe": "5Min", "start": start,
+            params = {"symbols": ",".join(symbols), "timeframe": "5Min", "start": start, "end": end.isoformat(),
                       "limit": 10000, "feed": self.feed, "adjustment": "raw"}
             if token:
                 params["page_token"] = token

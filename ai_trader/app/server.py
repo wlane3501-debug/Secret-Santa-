@@ -26,7 +26,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
-from .runner import BacktestJobs, DeskRunner
+from .runner import BacktestJobs, DeskRunner, clean
 
 STATIC = Path(__file__).parent / "static"
 
@@ -76,7 +76,33 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         return wrapped
 
     async def state(request: Request):
-        return JSONResponse(runner.snapshot())
+        return JSONResponse(clean(runner.snapshot()))
+
+    async def bars(request: Request):
+        sym = request.query_params.get("symbol", "")
+        try:
+            n = max(20, min(400, int(request.query_params.get("n", "240"))))
+            return JSONResponse(runner.bars(sym, n))
+        except KeyError:
+            return JSONResponse({"error": f"unknown symbol {sym!r}"}, status_code=404)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=400)
+
+    async def lab(request: Request):
+        if request.method == "POST":
+            try:
+                runner.tournament.start()
+            except RuntimeError as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        return JSONResponse(clean(runner.tournament.get()))
+
+    async def forward(request: Request):
+        return JSONResponse(runner.forward_state())
+
+    async def intel(request: Request):
+        if request.method == "POST":
+            return JSONResponse(runner.refresh_intel(force=True))
+        return JSONResponse(runner.intel_state())
 
     async def control(request: Request):
         try:
@@ -107,6 +133,10 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/state", guard(state)),
         Route("/api/control", guard(control), methods=["POST"]),
         Route("/api/backtest", guard(backtest), methods=["GET", "POST"]),
+        Route("/api/bars", guard(bars)),
+        Route("/api/lab", guard(lab), methods=["GET", "POST"]),
+        Route("/api/forward", guard(forward)),
+        Route("/api/intel", guard(intel), methods=["GET", "POST"]),
         Mount("/static", StaticFiles(directory=STATIC)),
     ]
     return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])

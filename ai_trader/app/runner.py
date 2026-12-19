@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import logging
 import math
+import queue
 import threading
 import time
+from datetime import date
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -21,7 +24,12 @@ from ..data import synthetic_market
 from ..features import compute_features
 from ..heroes import comms, hero_states, research_asks
 from ..orchestrator import Desk
+from ..consumer import consumer_pulse, gemini_prompt
+from ..housing import housing_watch
+from ..lab.forward import ForwardTournament
+from ..lab.tournament import Tournament
 from ..research.gemini import GeminiResearcher
+from ..sources import Sources
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +42,24 @@ def _num(x, nd=2):
         return None
     x = float(x)
     return round(x, nd) if math.isfinite(x) else None
+
+
+def clean(x):
+    """Make anything JSON-safe: numpy -> python, NaN/inf -> None, tuples -> lists."""
+    if isinstance(x, dict):
+        return {str(k): clean(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [clean(v) for v in x]
+    if isinstance(x, (np.floating, float)):
+        x = float(x)
+        return x if math.isfinite(x) else None
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, np.bool_):
+        return bool(x)
+    if isinstance(x, pd.Timestamp):
+        return str(x)
+    return x
 
 
 def downsample(points: list, n: int = 400) -> list:
@@ -73,12 +99,116 @@ class DeskRunner:
                                     if self.research.available else "not connected (no GEMINI_API_KEY)")
         self._last_research = 0.0
         self._research_thread: threading.Thread | None = None
+        # Proving Ground: a simulated 90-day tournament on demand, and the forward one that runs as days pass.
+        self.tournament = Tournament()
+        self.forward: ForwardTournament | None = None
+        self._forward_q: queue.Queue = queue.Queue()
+        self._last_catchup = 0.0
+        # Market intelligence (consumer + housing), refreshed in the background.
+        self.sources = Sources()
+        self.intel: dict = {"status": "not loaded yet"}
+        self._intel_lock = threading.Lock()
+        self._intel_thread: threading.Thread | None = None
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
+        threading.Thread(target=self._forward_worker, daemon=True, name="forward").start()
 
     # -- lifecycle --------------------------------------------------------
     def start(self) -> "DeskRunner":
         self.thread.start()
+        self.refresh_intel()
         return self
+
+    # -- Proving Ground (forward 90 days) ---------------------------------------
+    def _forward_worker(self) -> None:
+        while not self._stop.is_set():
+            try:
+                job = self._forward_q.get(timeout=1)
+            except queue.Empty:
+                continue
+            try:
+                job()
+            except Exception:
+                log.exception("forward tournament step failed")
+
+    def _forward_alpaca(self) -> None:
+        """Start (or resume) the real-data forward tournament and catch up on finished sessions."""
+        path = Path.home() / ".ai_trader" / "proving_ground" / "forward_alpaca.pkl"
+        if self.forward is None:
+            self.forward = ForwardTournament.load_or_new(path, source="real market data (Alpaca, paper)",
+                                                         symbols=self.symbols, start=date.today())
+        ft, broker = self.forward, self.session.broker
+        now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+        last = date.fromisoformat(ft.processed[-1]) if ft.processed else None
+        for day in pd.bdate_range(ft.start, min(now.normalize(), pd.Timestamp(ft.end))):
+            d = day.date()
+            if last and d <= last:
+                continue
+            if d == now.date() and now.hour < 16:
+                break  # today's session isn't finished
+            end = (day + pd.Timedelta(hours=23)).tz_localize("America/New_York").to_pydatetime()
+            bars = broker.bars(ft.symbols, days=8, end=end)
+            if any((df.index.normalize() == day).any() for df in bars.values()):
+                ft.process_day(d, bars)
+
+    # -- market intelligence ----------------------------------------------------
+    def refresh_intel(self, force: bool = False) -> dict:
+        busy = self._intel_thread is not None and self._intel_thread.is_alive()
+        if busy:
+            return self.intel_state()
+        fresh = time.time() - self.intel.get("updated", 0) < 6 * 3600
+        if fresh and not force:
+            return self.intel_state()
+
+        def work():
+            with self._intel_lock:
+                self.intel["status"] = "loading"
+            try:
+                pulse = consumer_pulse(self.sources)
+                house = housing_watch(self.sources)
+                if not pulse["offline"]:
+                    pulse["ai_brief"] = self.research.brief("consumer", gemini_prompt(pulse))
+                result = {"consumer": pulse, "housing": house, "updated": time.time(), "status": "ready",
+                          "fred": self.sources.has_fred, "errors": dict(self.sources.errors)}
+            except Exception as e:
+                log.exception("intel refresh failed")
+                result = {**self.intel, "status": f"error: {type(e).__name__}: {e}"}
+            with self._intel_lock:
+                self.intel = result
+        self._intel_thread = threading.Thread(target=work, daemon=True, name="intel")
+        self._intel_thread.start()
+        return self.intel_state()
+
+    def intel_state(self) -> dict:
+        with self._intel_lock:
+            return clean(dict(self.intel))
+
+    def forward_state(self) -> dict:
+        if self.forward is None:
+            return {"status": "waiting", "note": "Starts with the first completed trading day."}
+        return clean({"status": "running", **self.forward.snapshot()})
+
+    def bars(self, symbol: str, n: int = 240) -> dict:
+        with self.lock:
+            log_ = self.desk.bar_log.get(symbol)
+            if log_ is None:
+                raise KeyError(symbol)
+            rows = list(log_)[-n:]
+            first = rows[0][0] if rows else None
+            marks = [j for j in self.desk.journal if j.get("symbol") == symbol
+                     and ("ENTRY" in j.get("event", "") or "EXIT" in j.get("event", ""))]
+            marks = [m for m in marks if first is not None and pd.Timestamp(m["time"]) >= first]
+            pos = self.desk.portfolio.get(symbol)
+            last = self.desk.strategist.last.get(symbol, {})
+        return clean({
+            "symbol": symbol,
+            "bars": [[str(r[0])] + [None if v is None else round(v, 4) for v in r[1:]] for r in rows],
+            "markers": [{"time": m["time"], "event": m["event"], "price": m.get("price"),
+                         "pnl": m.get("net_pnl")} for m in marks[-40:]],
+            "position": None if pos is None else {"side": "long" if pos.qty > 0 else "short", "qty": abs(pos.qty),
+                                                  "entry": pos.entry_price, "stop": pos.stop, "target": pos.target,
+                                                  "paper": pos.shadow},
+            "regime": last.get("regime"), "consensus": last.get("consensus"),
+        })
 
     def stop(self) -> None:
         self._stop.set()
@@ -104,6 +234,9 @@ class DeskRunner:
                 self.error = f"{type(e).__name__}: {e}"
             if self.session.market_open:
                 self._maybe_research()
+            elif time.time() - self._last_catchup > 3600:
+                self._last_catchup = time.time()
+                self._forward_q.put(self._forward_alpaca)
             self._stop.wait(20 if self.session.market_open else 60)
 
     def _maybe_research(self) -> None:
@@ -142,9 +275,16 @@ class DeskRunner:
             feats = {s: compute_features(df, self.cfg.strategy.no_entry_first_bars) for s, (df, _) in data.items()}
             rows = {s: f[f.index >= data[s][1]].to_dict("index") for s, f in feats.items()}
             timeline = sorted(set().union(*(r.keys() for r in rows.values())))
+            if self.forward is None:
+                self.forward = ForwardTournament("simulated demo market (fast-forward)", self.symbols,
+                                                 start=timeline[0].date())
+            prev_day = None
             for ts in timeline:
                 if self._stop.is_set():
                     return
+                if prev_day is not None and ts.normalize() != prev_day:
+                    self._queue_forward_day(prev_day, {s: df for s, (df, _) in data.items()})
+                prev_day = ts.normalize()
                 with self.lock:
                     for s in self.symbols:
                         r = rows[s].get(ts)
@@ -153,11 +293,20 @@ class DeskRunner:
                     self.desk.mark_equity(ts)
                     self.clock = ts
                 time.sleep(1.0 / self.speed)
+            if prev_day is not None:
+                self._queue_forward_day(prev_day, {s: df for s, (df, _) in data.items()})
             for s, (df, _) in data.items():
                 history[s] = df.iloc[-5 * self.cfg.bars_per_day:]
                 prices[s] = float(df["close"].iloc[-1])
             start = pd.bdate_range(timeline[-1].normalize() + pd.Timedelta(days=1), periods=1)[0]
             chunk += 1
+
+    def _queue_forward_day(self, day: pd.Timestamp, frames: dict) -> None:
+        ft = self.forward
+        if ft is None or ft.finished:
+            return
+        bars = {s: df[df.index.normalize() == day] for s, df in frames.items()}
+        self._forward_q.put(lambda: ft.process_day(day.date(), bars))
 
     # -- operator controls (risk-reducing only) ----------------------------
     def command(self, action: str) -> dict:
@@ -220,7 +369,27 @@ class DeskRunner:
                 capital_reason = f"Edge not proven (t = {mon.t_stat:.2f}, needs {mon.cfg.resume_t})"
 
             skill = d.strategist.skill_report()
+            watch = []
+            for sym in self.symbols:
+                bl = d.bar_log.get(sym)
+                last = d.strategist.last.get(sym, {})
+                if not bl:
+                    continue
+                session_bars = [b for b in bl if b[0].normalize() == bl[-1][0].normalize()]
+                o = session_bars[0][1] if session_bars else None
+                c = bl[-1][4]
+                watch.append({"symbol": sym, "last": _num(c, 2), "open": _num(o, 2),
+                              "chg_pct": _num(100 * (c / o - 1), 2) if o and c else None,
+                              "high": _num(max(b[2] for b in session_bars), 2) if session_bars else None,
+                              "low": _num(min(b[3] for b in session_bars), 2) if session_bars else None,
+                              "volume": int(sum(b[5] or 0 for b in session_bars)),
+                              "regime": last.get("regime"), "consensus": _num(last.get("consensus"), 2),
+                              "agreement": _num(last.get("agreement"), 2),
+                              "signals": {k: {"dir": v[0], "conf": _num(v[1], 2), "why": v[2]}
+                                          for k, v in last.get("signals", {}).items()},
+                              "spark": [_num(b[4], 2) for b in list(bl)[-60:]]})
             return {
+                "watchlist": watch,
                 "mode": self.mode, "account": self.account, "clock": str(self.clock) if self.clock is not None else None,
                 "error": self.error,
                 "status": {

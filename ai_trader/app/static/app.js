@@ -6,7 +6,8 @@
 const TOKEN_KEY = "ai-desk-token";
 let token = localStorage.getItem(TOKEN_KEY);
 let state = null;
-let tab = sessionStorage.getItem("tab") || "home";
+const TABS = ["home", "desk", "lab", "consumer", "housing", "agents", "activity", "backtest"];
+let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "home";
 let pollTimer = null;
 let chartBusy = false; // finger on the chart: don't redraw under it
 let lastCurveKey = "";
@@ -30,7 +31,11 @@ const fill = (node, ...kids) => node.replaceChildren(...kids.flat().filter((k) =
 const svgNS = "http://www.w3.org/2000/svg";
 function s(tag, attrs) {
   const n = document.createElementNS(svgNS, tag);
-  for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, v);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    // var() is not reliable in SVG presentation attributes: set colours as CSS instead.
+    if ((k === "stroke" || k === "fill") && String(v).startsWith("var(")) n.style.setProperty(k, v);
+    else n.setAttribute(k, v);
+  }
   return n;
 }
 
@@ -102,6 +107,9 @@ function setTab(name) {
   lastCurveKey = "";
   if (state) render(state);
   if (name === "backtest") pollBacktest();
+  if (name === "lab") Desk.pollLab();
+  if (name === "consumer" || name === "housing") Desk.pollIntel();
+  if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
 }
 for (const b of document.querySelectorAll(".tabbar button")) b.addEventListener("click", () => setTab(b.dataset.tab));
@@ -135,14 +143,21 @@ function render(st) {
   $("pos-badge").hidden = n === 0;
   $("pos-badge").textContent = n;
   if (tab === "home") renderHome(st);
-  else if (tab === "positions") renderPositions(st);
+  else if (tab === "desk") { Desk.renderTerminal(st); Desk.loadBars(); }
   else if (tab === "agents") renderTeam(st);
   else if (tab === "activity") renderActivity(st);
 }
 
 // ---------- render: home ----------
 function renderHome(st) {
-  HQ.update(st);
+  if (hqMode === "3d") {
+    HQ3D.update(st);
+    const sym = st.team.scene && st.team.scene.symbol;
+    if (sym && Date.now() - lastHoloFetch > 4000) {
+      lastHoloFetch = Date.now();
+      api("/api/bars?symbol=" + encodeURIComponent(sym) + "&n=60").then((d) => HQ3D.setBars(d)).catch(() => {});
+    }
+  } else HQ.update(st);
   renderComms(st);
   const scn = st.team.scene;
   $("weather").textContent = scn ? `${WEATHER[scn.regime]} · ${scn.symbol}` : "";
@@ -251,19 +266,20 @@ function lineChart(box, pts, opts = {}) {
   const y0 = ticks[0], y1 = ticks.at(-1);
   const x = (i) => m.l + (pts.length === 1 ? pw / 2 : (i / (pts.length - 1)) * pw);
   const y = (v) => m.t + ph - ((v - y0) / (y1 - y0)) * ph;
-  svg.setAttribute("aria-label", `Equity from ${money(vals[0], 0)} to ${money(vals.at(-1), 0)}`);
+  svg.setAttribute("aria-label", opts.label ? `${opts.label} from ${opts.fmt(vals[0])} to ${opts.fmt(vals.at(-1))}`
+    : `Equity from ${money(vals[0], 0)} to ${money(vals.at(-1), 0)}`);
 
   const grid = s("g", { class: "grid" }), axis = s("g", { class: "axis" });
   for (const t of ticks) {
     grid.append(s("line", { x1: m.l, x2: W - m.r, y1: y(t), y2: y(t) }));
     const lbl = s("text", { x: m.l - 6, y: y(t) + 4, "text-anchor": "end" });
-    lbl.textContent = compactMoney(t);
+    lbl.textContent = (opts.fmt || compactMoney)(t);
     axis.append(lbl);
   }
   const idxs = pts.length > 2 ? [0, Math.floor((pts.length - 1) / 2), pts.length - 1] : [0, pts.length - 1];
   for (const [k, i] of idxs.entries()) {
     const lbl = s("text", { x: x(i), y: H - 6, "text-anchor": k === 0 ? "start" : k === idxs.length - 1 ? "end" : "middle" });
-    lbl.textContent = shortDate(pts[i][0]);
+    lbl.textContent = (opts.xfmt || shortDate)(pts[i][0]);
     axis.append(lbl);
   }
   svg.append(grid, axis);
@@ -294,8 +310,8 @@ function lineChart(box, pts, opts = {}) {
     hair.setAttribute("x1", cx); hair.setAttribute("x2", cx); hair.setAttribute("visibility", "visible");
     dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.setAttribute("visibility", "visible");
     const chg = pts[i][1] - (opts.baseline ?? pts[0][1]);
-    fill(tip, el("b", {}, money(pts[i][1])), el("br"),
-      el("span", {}, when(pts[i][0], true) + " · " + signedMoney(chg)));
+    fill(tip, el("b", {}, opts.fmt ? opts.fmt(pts[i][1]) : money(pts[i][1])), el("br"),
+      el("span", {}, opts.fmt ? (opts.xfmt || shortDate)(pts[i][0]) : when(pts[i][0], true) + " · " + signedMoney(chg)));
     tip.hidden = false;
     const tw = tip.offsetWidth;
     tip.style.left = Math.max(0, Math.min(W - tw, (cx / W) * r.width - tw / 2)) + "px";
@@ -325,40 +341,6 @@ function equityTable(box, pts) {
     el("tbody", {}, withChg.map(([d, v, c]) => el("tr", {},
       el("td", {}, shortDate(d)), el("td", { class: "r" }, money(v)),
       el("td", { class: "r " + tone(c) }, c == null ? "—" : signedMoney(c)))))));
-}
-
-// ---------- render: positions ----------
-function renderPositions(st) {
-  const box = $("positions");
-  if (!st.positions.length) {
-    fill(box, el("div", { class: "card empty-state" },
-      el("div", { class: "big", "aria-hidden": "true" }, "○"),
-      el("p", {}, "No open positions."),
-      el("p", { class: "muted small" }, st.status.paused ? "New trades are paused." : "The desk is watching for setups.")));
-    return;
-  }
-  fill(box, ...st.positions.map((p) => {
-    const span = p.target - p.stop;
-    const at = (v) => Math.max(0, Math.min(100, ((v - p.stop) / span) * 100));
-    return el("div", { class: "card" },
-      el("div", { class: "pos-head" },
-        el("div", {},
-          el("div", { class: "pos-sym" }, p.symbol),
-          el("div", { class: "pos-tags" },
-            el("span", { class: "chip" }, p.side === "long" ? "▲ Long" : "▼ Short"),
-            el("span", { class: "chip" }, p.qty.toLocaleString() + " sh"),
-            p.paper ? el("span", { class: "chip paper" }, "Paper") : null)),
-        el("div", { class: "pos-pnl " + tone(p.upnl) },
-          signedMoney(p.upnl), el("small", {}, (p.r >= 0 ? "+" : MINUS) + Math.abs(p.r).toFixed(2) + "R · since " + when(p.since)))),
-      el("div", { class: "pos-range" },
-        el("div", { class: "meter", role: "img", "aria-label": `Price ${p.mark} between stop ${p.stop} and target ${p.target}` },
-          el("div", { class: "tick", style: `left:${at(p.entry)}%` }),
-          el("div", { class: "marker", style: `left:${at(p.mark)}%` })),
-        el("div", { class: "scale" },
-          el("span", {}, "Stop " + p.stop.toFixed(2)),
-          el("span", {}, "Now " + p.mark.toFixed(2)),
-          el("span", {}, "Target " + p.target.toFixed(2)))));
-  }));
 }
 
 // ---------- render: heroes ----------
@@ -543,10 +525,49 @@ async function pollBacktest() {
   }
 }
 
+// ---------- slower polls for the Lab and market-intel pages ----------
+setInterval(() => {
+  if (document.visibilityState !== "visible" || !token) return;
+  if (tab === "lab") Desk.pollLab();
+}, 3000);
+setInterval(() => {
+  if (document.visibilityState === "visible" && token && (tab === "consumer" || tab === "housing")) Desk.pollIntel();
+}, 30000);
+for (const b of document.querySelectorAll("[data-refresh-intel]")) b.addEventListener("click", () => Desk.pollIntel(true));
+$("lab-run").addEventListener("click", () => Desk.startLab());
+
+// ---------- theme ----------
+$("theme-btn").addEventListener("click", () => {
+  const t = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem("ai-desk-theme", t);
+  lastCurveKey = "";
+  if (state) render(state);
+});
+
+// ---------- Hero HQ: 3D when the device supports it, 2D otherwise ----------
+let hqMode = "2d", lastHoloFetch = 0;
+function mountHQ(prefer3d) {
+  const want = prefer3d && window.HQ3D && window.HQ3D.supported();
+  if (want && window.HQ3D.mount($("hq"), openHero)) hqMode = "3d";
+  else { HQ.mount($("hq"), openHero); hqMode = "2d"; }
+  $("hq-mode").textContent = hqMode === "3d" ? "Switch to 2D" : "Switch to 3D";
+  $("hq-mode").hidden = !(window.HQ3D && window.HQ3D.supported());
+  $("hq-reset").hidden = hqMode !== "3d";
+  $("hq").classList.toggle("is3d", hqMode === "3d");
+  if (state && tab === "home") renderHome(state);
+}
+$("hq-mode").addEventListener("click", () => {
+  localStorage.setItem("hq-mode", hqMode === "3d" ? "2d" : "3d");
+  location.reload(); // a clean swap of renderers
+});
+$("hq-reset").addEventListener("click", () => window.HQ3D && window.HQ3D.resetView());
+
 // ---------- boot ----------
 window.addEventListener("resize", () => { lastCurveKey = ""; if (state && tab === "home") renderHome(state); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-HQ.mount($("hq"), openHero);
+mountHQ(localStorage.getItem("hq-mode") !== "2d");
+Desk.setupIndicators();
 if (!localStorage.getItem("ai-desk-welcomed")) $("welcome").hidden = false;
 $("welcome-ok").addEventListener("click", () => { localStorage.setItem("ai-desk-welcomed", "1"); $("welcome").hidden = true; });
 takeTokenFromUrl();

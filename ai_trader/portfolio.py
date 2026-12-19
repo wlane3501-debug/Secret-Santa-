@@ -20,7 +20,7 @@ import pandas as pd
 @dataclass
 class Position:
     symbol: str
-    qty: int  # signed
+    qty: float  # signed (fractional allowed)
     entry_price: float
     stop: float
     target: float
@@ -40,7 +40,7 @@ class Position:
 class Trade:
     symbol: str
     direction: int
-    qty: int
+    qty: float
     entry_time: pd.Timestamp
     exit_time: pd.Timestamp
     entry_price: float

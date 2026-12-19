@@ -176,6 +176,104 @@ private network such as Tailscale (which also gives you HTTPS). Never port-forwa
 it to the open internet. Over plain `http://` on Wi-Fi, iPhone home-screen
 install works; Android's full install and offline caching need HTTPS.
 
+## The trading desk (desktop and phone)
+
+Open the app and you get eight screens:
+
+* **HQ**: a 3D trading floor built with three.js. Drag to orbit, scroll to zoom, tap a hero.
+  Beams carry each analyst's call to the commander, gold pulses run to the vault when a trade goes
+  through, and a holographic table shows live candles. On old devices, or if you prefer, **Switch to 2D**.
+* **Desk**: a professional day-trader layout.
+  * Candlestick chart with VWAP, EMA 9/21 and volume; entry, stop and target lines; and trade markers.
+    You can zoom, pan and read OHLCV under a crosshair.
+  * Ticker strip, team-consensus gauge with each analyst's call and reason.
+  * Account panel, watchlist, open positions and order blotter tables.
+* **Lab (Proving Ground)**: the $100 / $250 / $500 / $750 / $1,000 test accounts (below).
+* **Consumer**: Consumer Pulse (below).
+* **Housing**: Housing Watch (below).
+* **Heroes**, **Activity**, **Test**: as before.
+
+The ◐ button switches between dark (default) and light themes.
+
+## Proving Ground: what works best with $100 to $1,000
+
+Sixteen methods compete: the full team, cautious, aggressive, all-in, spread out, wide stops,
+tight scalps, fixed size, proven-edge-only, and each single analyst alone. Buy-and-hold and cash are
+included as benchmarks. Every test account follows the rules a real small account would face:
+
+* **Commission-free broker with fractional shares.** Slippage is still charged on every fill.
+* **Cash account.** Each amount is under the $2,000 margin minimum, so the account cannot short.
+  It can only spend settled cash (T+1).
+* **The main desk's risk rules:** a stop on every trade, a daily loss limit and the kill switch.
+
+It runs two ways:
+
+1. **Live 90-day test.** Every method gets its own paper account at every amount. In the demo they
+   trade the simulated market. With `--alpaca` they trade real market data, one day at a time for 90 days.
+   * At day 30 and day 60 the bottom half is cut.
+   * Progress is saved to `~/.ai_trader/proving_ground/`, and days the app was closed are caught up.
+2. **Simulated tournament** (the *Run* button). Methods face fresh 90-day rising, falling, sideways
+   and mixed markets, and the bottom half is cut after each round. Only the held-out final round counts:
+   unseen markets, including a crash.
+   * Score = median return − ½ × average worst drawdown.
+   * The champion is compared with buy-and-hold and cash.
+
+With no commissions and fractional shares, the amounts give the same results in percent. Only the
+dollars scale. The UI says this rather than inventing differences.
+
+## Consumer Pulse
+
+* **Where the money is going.** Spending themes (online shopping, bargain retail, eating out, travel, home
+  improvement, clothes, gadgets, streaming, cars, beauty) are measured by their stocks' performance against the S&P 500 over 1 and 3 months.
+* **What people are paying attention to.** Wikipedia readers over the last 7 days compared with
+  the 4 weeks before.
+* **Official spending data (optional).** FRED retail sales, personal spending, sentiment and the
+  savings rate, with a free `FRED_API_KEY` (https://fred.stlouisfed.org/docs/api/api_key.html).
+* **A daily Gemini briefing** if `GEMINI_API_KEY` is set (free tier, cached once a day).
+
+## Housing Watch: practising a bet against housing
+
+* **The stress gauge (0–100)** combines several signals:
+  * home builders (ITB) against the market;
+  * builders' distance from their 1-year high;
+  * mortgage REITs (REM) and real-estate stocks (VNQ);
+  * the 6-month change in the 10-year yield;
+  * optionally, FRED data: mortgage rates, housing starts, months of supply, the Case-Shiller index
+    and mortgage delinquencies, each applied with a publication lag.
+
+  Each signal is a percentile of its own history up to that day, so the gauge never uses future data.
+* **The paper playbook.** It opens after 5 days at 65 or above, closes below 50, and has a 15% stop
+  and a 20-day cooldown. It is replayed over all available history with two ways to bet:
+  * shorting ITB, which needs a margin account;
+  * buying the inverse real-estate ETF SRS, which works in a cash account.
+
+  Results are shown for the 2007–09 bust, COVID and the 2022 rate shock, next to a plain-English
+  table of the ways people profit from a housing crash and the catch with each.
+* This is paper practice only. Leveraged inverse ETFs lose value in choppy markets, and shorting
+  can lose more than you put in.
+
+### Data sources (all free)
+
+| Source | Used for | Notes |
+|---|---|---|
+| Yahoo Finance chart API | daily prices | unofficial, can change without notice; cached on disk |
+| Wikimedia pageviews API | attention | official, no key |
+| FRED API | official economic data | needs a free key; optional |
+| Gemini | written briefings | free tier; optional |
+
+If a source can't be reached, the screens say so. Housing Watch shows a clearly labelled sample
+instead of guessing.
+
+### The day-trading rule changed
+
+The SEC approved FINRA's replacement of the $25,000 pattern-day-trader rule, effective
+**June 4, 2026**. Margin accounts now follow intraday margin rules. Brokers still require margin
+minimums (reported at $2,000) and can set their own limits, so check yours. Sources:
+[FINRA Notice 26-10](https://www.finra.org/rules-guidance/notices/26-10),
+[Schwab](https://www.schwab.com/learn/story/sec-approves-scrapping-25000-day-trader-minimum),
+[E*TRADE](https://us.etrade.com/knowledge/library/margin/pattern-day-trading-rule-change),
+[Investor.gov](https://www.investor.gov/introduction-investing/investing-basics/glossary/pattern-day-trader).
+
 ## What the report tells you
 
 `profit_per_dollar_of_costs` is the headline efficiency number: net profit

@@ -100,6 +100,7 @@ class GeminiResearcher:
         self.search_ok = cfg.use_search
         self.backoff_until = 0.0
         self.calls = 0
+        self.briefs: dict[str, dict] = {}
 
     @property
     def available(self) -> bool:
@@ -175,6 +176,30 @@ class GeminiResearcher:
             self.status, self.last_error = "research unavailable, retrying later", f"{type(e).__name__}: {e}"
             log.warning("Gemini research failed: %s", e)
         return self.notes
+
+    def brief(self, topic: str, prompt: str, max_age_hours: float = 20) -> dict | None:
+        """A short free-tier briefing on a topic (consumer trends, housing), at most once a day each.
+
+        Returns {"text", "grounded", "fetched_at"} or the cached briefing; None if unavailable.
+        Uses the same daily budget as the ticker research, so the free limits still hold.
+        """
+        cached = self.briefs.get(topic)
+        if cached and time.time() - cached["fetched_at"] < max_age_hours * 3600:
+            return cached
+        if not self.available or time.time() < self.backoff_until or not self.budget.try_spend():
+            return cached
+        self.calls += 1
+        try:
+            text, grounded = self._generate(prompt)
+            self.briefs[topic] = {"text": text.strip()[:4000], "grounded": grounded, "fetched_at": time.time()}
+        except QuotaExhausted as e:
+            self.backoff_until = time.time() + 15 * 60
+            self.status, self.last_error = "free quota reached, resting 15 min", str(e)
+        except (requests.RequestException, RuntimeError, ValueError) as e:
+            self.backoff_until = time.time() + 5 * 60
+            self.last_error = f"{type(e).__name__}: {e}"
+            log.warning("Gemini briefing failed: %s", e)
+        return self.briefs.get(topic)
 
     def risk_flags(self) -> dict[str, str]:
         stale = time.time() - 3 * 3600

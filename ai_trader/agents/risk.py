@@ -18,8 +18,15 @@ from ..portfolio import Portfolio
 from .base import Order, TradeProposal
 
 
-def commission(qty: int, c: CostConfig) -> float:
+def commission(qty: float, c: CostConfig) -> float:
     return max(c.min_commission, abs(qty) * c.commission_per_share) if qty else 0.0
+
+
+def round_qty(qty: float, fractional: bool) -> float:
+    """Whole shares, or fractional shares floored to 1/10,000th."""
+    if qty <= 0:
+        return 0
+    return math.floor(qty * 1e4) / 1e4 if fractional else int(qty)
 
 
 @dataclass
@@ -45,6 +52,8 @@ class RiskManager:
         self.rejections: dict[str, int] = {}
         self.research_flags: dict[str, str] = {}  # symbol -> none | elevated | avoid (from Gemini)
         self.elevated_multiplier = 0.5
+        self.settled_cash = risk.starting_equity  # cash accounts: spendable today
+        self.bought_today = 0.0
 
     # -- state updates ----------------------------------------------------
     def on_new_day(self, day: pd.Timestamp, equity: float) -> None:
@@ -52,6 +61,10 @@ class RiskManager:
         self.day_start_equity = equity
         self.trades_today = {}
         self.halted_for_day = False
+        # Positions are flat overnight and T+1 settlement has passed, so the whole
+        # account is settled at the start of each session.
+        self.settled_cash = equity
+        self.bought_today = 0.0
 
     def on_mark(self, equity: float) -> None:
         self.peak_equity = max(self.peak_equity, equity)
@@ -82,8 +95,8 @@ class RiskManager:
             return self._reject("daily loss limit hit")
         if pf.get(p.symbol) is not None:
             return self._reject("already in position")
-        if p.direction < 0 and not c.allow_short:
-            return self._reject("shorting disabled")
+        if p.direction < 0 and (not c.allow_short or c.cash_account):
+            return self._reject("cash account: no shorting" if c.cash_account else "shorting disabled")
         bar, n = int(row.bar_of_day), int(row.bars_in_day)
         if bar < s.no_entry_first_bars or bar >= n - s.no_entry_last_bars:
             return self._reject("outside entry window")
@@ -106,14 +119,20 @@ class RiskManager:
         risk_dollars = equity * c.risk_per_trade * (0.5 + 0.5 * p.conviction) * size_multiplier
         if self.loss_streak >= c.losing_streak_for_cooldown:
             risk_dollars *= 0.5
-        qty = int(risk_dollars / rps)
-        qty = min(qty, int(equity * c.max_position_pct / p.entry_ref))
+        fr = c.fractional
+        qty = risk_dollars / rps
+        qty = min(qty, equity * c.max_position_pct / p.entry_ref)
         headroom = equity * c.max_gross_exposure - pf.gross_exposure()
-        qty = min(qty, int(max(0.0, headroom) / p.entry_ref))
+        if c.cash_account:  # only settled cash can buy; today's sale proceeds are not settled yet
+            headroom = min(headroom, self.settled_cash - self.bought_today)
+        qty = min(qty, max(0.0, headroom) / p.entry_ref)
         if flag == "elevated":  # applied after every cap so it always bites
-            qty = int(qty * self.elevated_multiplier)
+            qty *= self.elevated_multiplier
+        qty = round_qty(qty, fr)
         if qty <= 0:
             return self._reject("size rounds to zero")
+        if fr and qty * p.entry_ref < c.min_order_notional:
+            return self._reject("order below broker minimum")
 
         # Cost hurdle: the trade must be able to pay for itself several times over.
         slip = p.entry_ref * self.costs.slippage_bps / 1e4
@@ -123,6 +142,8 @@ class RiskManager:
             return self._reject("edge does not clear costs")
 
         self.trades_today[p.symbol] = self.trades_today.get(p.symbol, 0) + 1
+        if p.direction > 0:
+            self.bought_today += qty * p.entry_ref * (1 + self.costs.slippage_bps / 1e4)
         order = Order(p.symbol, p.direction * qty, p.stop, p.target,
                       f"{p.regime} consensus, conviction {p.conviction:.2f}", p)
         return RiskDecision(True, "approved", order)

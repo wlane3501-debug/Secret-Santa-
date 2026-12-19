@@ -39,6 +39,8 @@ def synthetic_market(
     seed: int | None = 0,
     start: str = "2026-01-05",
     trend_strength: float = 1.0,
+    drift_bias: float = 0.0,
+    vol_mult: float = 1.0,
 ) -> pd.DataFrame:
     """A regime-switching intraday market.
 
@@ -49,6 +51,8 @@ def synthetic_market(
 
     trend_strength scales the intraday drift: 1.0 is a weak, realistic edge;
     0 is a market with no trend at all; 4+ is an unrealistically easy market.
+    drift_bias adds a constant per-bar drift (a bull or bear backdrop) and
+    vol_mult scales all volatility (a crash is a falling, wilder market).
     """
     rng = np.random.default_rng(seed)
     regimes = ["trend_up", "trend_down", "range", "volatile", "noise"]
@@ -71,7 +75,7 @@ def synthetic_market(
     for day in sessions:
         state = rng.choice(len(regimes), p=trans[state])
         regime = regimes[state]
-        base_sigma = 0.0012 if regime != "volatile" else 0.0026
+        base_sigma = (0.0012 if regime != "volatile" else 0.0026) * vol_mult
         # Signal-to-noise per bar ~0.07 in trends: weak, like real markets.
         drift = trend_strength * {"trend_up": 0.00008, "trend_down": -0.00008}.get(regime, 0.0)
         anchor = price * np.exp(rng.normal(0, 0.004))  # overnight gap
@@ -80,7 +84,7 @@ def synthetic_market(
             sigma = base_sigma * vol_curve[b]
             shock = rng.standard_t(5) * sigma / np.sqrt(5 / 3)
             pull = -0.03 * np.log(price / anchor) if regime == "range" else 0.0
-            ret = drift + pull + shock
+            ret = drift + drift_bias + pull + shock
             open_ = price
             close = price * np.exp(ret)
             wick = abs(rng.normal(0, sigma * 0.6))

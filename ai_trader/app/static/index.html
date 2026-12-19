@@ -1,12 +1,11 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>AI Desk</title>
   <meta name="description" content="Monitor and control your multi-agent trading desk">
-  <meta name="theme-color" content="#f4f4f2" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0e0e" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#0a0d12">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,7 +14,10 @@
   <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
   <link rel="stylesheet" href="/static/app.css">
+  <script src="/static/theme.js"></script>
   <script src="/static/hq.js" defer></script>
+  <script src="/static/hq3d.js" type="module"></script>
+  <script src="/static/desk.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -25,6 +27,7 @@
       <span>AI Desk</span>
     </div>
     <div class="topbar-right">
+      <button class="icon-btn" type="button" id="theme-btn" aria-label="Switch between dark and light theme">◐</button>
       <span id="account-chip" class="chip">…</span>
       <span id="clock" class="muted small"></span>
     </div>
@@ -47,9 +50,12 @@
       <div class="card status-card" id="status-card"></div>
 
       <div class="card hq-card">
-        <div class="card-head"><h2>Hero HQ</h2><span class="weather" id="weather"></span></div>
+        <div class="card-head"><h2>Hero HQ</h2>
+          <div class="hq-tools"><span class="weather" id="weather"></span>
+            <button class="btn tiny" type="button" id="hq-reset" hidden>Reset view</button>
+            <button class="btn tiny" type="button" id="hq-mode" aria-pressed="true">3D</button></div></div>
         <div class="hq" id="hq"></div>
-        <p class="muted small hq-legend">Beams carry each hero's call to the Commander (▲ buy, ▼ sell). A teal orb means that hero's Gemini second brain has sent research. Tap a hero to meet them.</p>
+        <p class="muted small hq-legend" id="hq-legend">Beams carry each hero's call to the Commander (▲ green buy, ▼ red sell, grey waiting). The hologram on the table shows live candles of the stock the team is watching. Gold pulses run to the vault when a trade goes through; teal orbs mean a hero's Gemini research has reported. Drag to look around, scroll or pinch to zoom, tap a hero to meet them.</p>
         <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
       </div>
 
@@ -77,9 +83,63 @@
       </div>
     </section>
 
-    <section id="tab-positions" class="tab" hidden aria-labelledby="nav-positions">
-      <h1>Open positions</h1>
-      <div id="positions"></div>
+    <section id="tab-desk" class="tab" hidden aria-labelledby="nav-desk">
+      <div class="ticker" id="ticker" aria-label="Watchlist symbols"></div>
+      <div class="desk-grid">
+        <div class="card chart-card">
+          <div class="chart-head">
+            <div class="readout num" id="readout" aria-live="off"></div>
+            <fieldset class="indicators" id="indicators"><legend class="sr-only">Chart overlays</legend>
+              <label><input type="checkbox" name="vwap"><i class="sw vwap"></i>VWAP</label>
+              <label><input type="checkbox" name="ema_fast"><i class="sw fast"></i>EMA 9</label>
+              <label><input type="checkbox" name="ema_slow"><i class="sw slow"></i>EMA 21</label>
+              <label><input type="checkbox" name="volume"><i class="sw vol"></i>Volume</label>
+            </fieldset>
+          </div>
+          <div class="candles-box" id="candles"></div>
+          <p class="muted small chart-help">5-minute candles. ▲ blue = entry, ▼ green/red = exit at a profit/loss (faded = paper trade). Lines: blue entry, red dashed stop, green dashed target. Drag to scroll, scroll or pinch to zoom, double-click to reset.</p>
+          <details class="table-view" id="bars-table"><summary>View the last 20 bars as a table</summary><div></div></details>
+        </div>
+        <div class="card call-card" id="callbox"></div>
+        <div class="card acct-card"><h2>Account</h2><div id="acctbox"></div></div>
+        <div class="card watch-card"><h2>Watchlist</h2><div id="watch-table" class="table-wrap"></div></div>
+        <div class="card pos-card"><h2>Open positions</h2><div id="pos-table" class="table-wrap"></div></div>
+        <div class="card blot-card"><h2>Order blotter</h2><div id="blotter" class="table-wrap"></div></div>
+      </div>
+    </section>
+
+    <section id="tab-lab" class="tab" hidden aria-labelledby="nav-lab">
+      <h1>Proving Ground</h1>
+      <p class="lead muted">Every method the team knows gets its own account at each amount, and they compete over 90 days. Pick an amount to see how its contest is going.</p>
+      <div class="seg-row" id="lab-amounts" role="group" aria-label="Starting amount"></div>
+      <div class="card"><h2>Live: the next 90 days</h2><div id="fwd"></div>
+        <p class="muted small note">Paper accounts only. In the demo this runs on the simulated market, fast-forwarded. With Alpaca keys (the <code>--alpaca</code> mode) it trades the real market day by day for 90 days, saves its progress and catches up on days the app was closed.</p></div>
+      <div class="card">
+        <div class="card-head"><h2>Simulated: 90-day tournament</h2><button class="btn primary" type="button" id="lab-run">Run the 90-day tournament</button></div>
+        <p class="muted small">Sixteen methods face fresh 90-day markets: rising, falling, sideways and mixed. The bottom half is cut after round 1 and round 2. The finalists then face markets they have never seen, including a crash, and only that final round counts. It runs on your computer in the background.</p>
+        <div id="lab-status"></div><div id="lab-result"></div>
+      </div>
+      <div class="card"><h2>The rules every test account follows</h2>
+        <ul class="rules">
+          <li><b>Commission-free broker and fractional shares.</b> $100 can buy a slice of a $500 stock. Slippage is still charged on every fill.</li>
+          <li><b>Cash account, because each test amount is under the $2,000 margin minimum.</b> That means no shorting (it can only bet on prices rising), and it can only spend settled cash. Sale proceeds settle the next business day, so each dollar can make one round trip a day.</li>
+          <li><b>Same risk rules as the main desk:</b> stop-loss on every trade, daily loss limit, kill switch.</li>
+          <li><b>Why the amounts look alike in percent:</b> with no commissions and fractional shares, $100 and $1,000 make the same decisions. Only the dollar amounts scale. Fixed costs per trade would make small accounts worse; this broker setup has none.</li>
+        </ul></div>
+    </section>
+
+    <section id="tab-consumer" class="tab" hidden aria-labelledby="nav-consumer">
+      <div class="page-head"><h1>Consumer Pulse</h1><button class="btn tiny" type="button" data-refresh-intel>Refresh</button></div>
+      <p class="lead muted">What people are buying, what they're cutting back on, and what they're paying attention to. Free sources only, refreshed every few hours.</p>
+      <p class="muted small" id="cons-note"></p>
+      <div id="cons-body"></div>
+    </section>
+
+    <section id="tab-housing" class="tab" hidden aria-labelledby="nav-housing">
+      <div class="page-head"><h1>Housing Watch</h1><button class="btn tiny" type="button" data-refresh-intel>Refresh</button></div>
+      <p class="lead muted">A stress gauge built from home builders, mortgage lenders, real-estate stocks and interest rates, plus paper practice of betting against housing if it cracks.</p>
+      <p class="muted small" id="house-note"></p>
+      <div id="house-body"></div>
     </section>
 
     <section id="tab-agents" class="tab" hidden aria-labelledby="nav-agents">
@@ -118,8 +178,11 @@
   </main>
 
   <nav class="tabbar" aria-label="Sections">
-    <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>Home</button>
-    <button id="nav-positions" data-tab="positions"><span class="ico" aria-hidden="true">▤</span>Positions<span class="badge" id="pos-badge" hidden></span></button>
+    <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>HQ</button>
+    <button id="nav-desk" data-tab="desk"><span class="ico" aria-hidden="true">▥</span>Desk<span class="badge" id="pos-badge" hidden></span></button>
+    <button id="nav-lab" data-tab="lab"><span class="ico" aria-hidden="true">⚗</span>Lab</button>
+    <button id="nav-consumer" data-tab="consumer"><span class="ico" aria-hidden="true">🛒</span>Consumer</button>
+    <button id="nav-housing" data-tab="housing"><span class="ico" aria-hidden="true">⌂</span>Housing</button>
     <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>
     <button id="nav-activity" data-tab="activity"><span class="ico" aria-hidden="true">≡</span>Activity</button>
     <button id="nav-backtest" data-tab="backtest"><span class="ico" aria-hidden="true">↻</span>Test</button>

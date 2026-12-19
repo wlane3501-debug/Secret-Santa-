@@ -50,7 +50,7 @@ class Order:
     """Tier-3 output: a sized, risk-approved order handed to execution."""
 
     symbol: str
-    qty: int  # signed: + buy, - sell
+    qty: float  # signed: + buy, - sell (fractional allowed)
     stop: float
     target: float
     reason: str

@@ -18,6 +18,8 @@ assumed to have hit first. Every position is flat by the session close.
 from __future__ import annotations
 
 import logging
+import math
+from collections import deque
 from dataclasses import dataclass
 
 import pandas as pd
@@ -26,12 +28,20 @@ from .agents.analysts import default_analysts
 from .agents.base import Order
 from .agents.llm_reviewer import ClaudeReviewer
 from .agents.monitor import PerformanceMonitor
-from .agents.risk import RiskManager, commission
+from .agents.risk import RiskManager, commission, round_qty
 from .agents.strategist import Strategist
 from .config import TraderConfig
 from .portfolio import Portfolio, Position
 
 log = logging.getLogger(__name__)
+
+
+def _f(x) -> float | None:
+    try:
+        x = float(x)
+    except (TypeError, ValueError):
+        return None
+    return x if math.isfinite(x) else None
 
 
 @dataclass
@@ -41,13 +51,14 @@ class PendingExit:
 
 
 class Desk:
-    def __init__(self, cfg: TraderConfig | None = None, reviewer: ClaudeReviewer | None = None):
+    def __init__(self, cfg: TraderConfig | None = None, reviewer: ClaudeReviewer | None = None,
+                 analysts: list | None = None):
         self.cfg = cfg or TraderConfig()
         if self.cfg.zero_cost and self.cfg.llm.enabled:
             raise ValueError("Zero-cost mode is on: the Claude reviewer bills per call. "
                              "Set TraderConfig.zero_cost = False (CLI: --allow-paid) to use it.")
         self.portfolio = Portfolio(self.cfg.risk.starting_equity)
-        self.strategist = Strategist(default_analysts(), self.cfg.strategy)
+        self.strategist = Strategist(analysts or default_analysts(), self.cfg.strategy)
         self.risk = RiskManager(self.cfg.risk, self.cfg.strategy, self.cfg.costs)
         self.reviewer = reviewer or ClaudeReviewer(self.cfg.llm)
         self.monitor = PerformanceMonitor(self.cfg.monitor)
@@ -56,6 +67,8 @@ class Desk:
         self.equity_curve: list[tuple[pd.Timestamp, float]] = []
         self.journal: list[dict] = []
         self._bar_index: dict[str, int] = {}
+        # Recent bars with the indicators the desk saw, for candlestick charts.
+        self.bar_log: dict[str, deque] = {}
         self._day = None
         # Operator controls (e.g. from the phone app). They can only reduce risk.
         self.paused = False  # no new entries; open positions are still managed
@@ -127,6 +140,9 @@ class Desk:
             self.risk.on_new_day(day, self.portfolio.equity())
         bar = self._bar_index.get(symbol, -1) + 1
         self._bar_index[symbol] = bar
+        self.bar_log.setdefault(symbol, deque(maxlen=400)).append(
+            (row.name, *(_f(row.get(k)) for k in ("open", "high", "low", "close", "volume", "vwap", "ema_fast",
+                                                    "ema_slow"))))
 
         # 1. Orders decided last bar fill at this bar's open.
         if symbol in self.pending_exits:
@@ -179,7 +195,7 @@ class Desk:
                 self._log(row.name, proposal.symbol, "VETO", why=rv.reasoning)
                 return
             if rv.size_multiplier < 1.0:
-                order.qty = int(order.qty * rv.size_multiplier)
+                order.qty = round_qty(order.qty * rv.size_multiplier, self.cfg.risk.fractional)
                 if order.qty == 0:
                     return
             order.reason += f" | CRO: {rv.reasoning}"

@@ -18,6 +18,14 @@ class CostConfig:
     slippage_bps: float = 2.0  # paid on every fill, each side
 
 
+def commission_free_costs(slippage_bps: float = 3.0) -> CostConfig:
+    """Costs at a commission-free US broker (e.g. Alpaca): no commission, a bit more slippage.
+
+    Regulatory sell-side fees are tiny and folded into the slippage estimate.
+    """
+    return CostConfig(commission_per_share=0.0, min_commission=0.0, slippage_bps=slippage_bps)
+
+
 @dataclass
 class RiskConfig:
     starting_equity: float = 100_000.0
@@ -33,6 +41,13 @@ class RiskConfig:
     losing_streak_for_cooldown: int = 3  # halve size after N consecutive losses
     max_vol_ratio: float = 3.0  # skip entries when short-term vol is 3x its norm
     allow_short: bool = True
+    # Small accounts. Fractional shares let $100 buy a slice of a $500 stock.
+    fractional: bool = False
+    min_order_notional: float = 1.0  # brokers reject fractional orders below ~$1
+    # A cash account (any account under the $2,000 margin minimum) cannot short,
+    # and can only spend SETTLED cash: sale proceeds settle the next business day,
+    # so each dollar can make one round trip per day.
+    cash_account: bool = False
 
 
 @dataclass
