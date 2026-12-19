@@ -95,9 +95,11 @@ class Sources:
     # -- prices ---------------------------------------------------------------
     def daily(self, symbol: str, years: int = 20, ttl: float = 6 * 3600) -> pd.DataFrame:
         """Daily OHLC + adjusted close. Index: dates."""
-        rng = "max" if years > 10 else f"{years}y"
-        data = self._json(f"yahoo:{symbol}:{rng}", f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
-                          {"range": rng, "interval": "1d", "includeAdjustedClose": "true"}, ttl)
+        # Ask by explicit dates: with range=max/20y Yahoo silently returns MONTHLY bars.
+        end = int(time.time()) // 86400 * 86400 + 86400
+        start = end - int(years * 365.25 * 86400) - 86400 * 7
+        data = self._json(f"yahoo:d:{symbol}:{years}", f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}",
+                          {"period1": start, "period2": end, "interval": "1d", "includeAdjustedClose": "true"}, ttl)
         try:
             res = data["chart"]["result"][0]
             q = res["indicators"]["quote"][0]
@@ -108,9 +110,9 @@ class Sources:
         except (KeyError, IndexError, TypeError) as e:
             raise SourceError(f"unexpected price data for {symbol}") from e
         df = df[~df.index.duplicated(keep="last")].dropna(subset=["close"])
-        if years <= 10 or df.empty:
-            return df
-        return df[df.index >= df.index[-1] - pd.DateOffset(years=years)]
+        if len(df) > 20 and df.index.to_series().diff().dt.days.median() > 5:
+            raise SourceError(f"{symbol}: got weekly/monthly bars instead of daily")
+        return df
 
     # -- attention ------------------------------------------------------------
     def pageviews(self, article: str, days: int = 70, ttl: float = 12 * 3600) -> pd.Series:
