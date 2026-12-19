@@ -125,8 +125,14 @@ def stress_index(components: dict[str, tuple[str, pd.Series]], index: pd.Datetim
     return frame.mean(axis=1, skipna=True), pcts
 
 
-def playbook_replay(idx: pd.Series, px: dict[str, pd.DataFrame], start_cash: float = 1000.0) -> dict:
-    """Paper-trade the bet-against-housing rules over all available history."""
+def playbook_replay(idx: pd.Series, px: dict[str, pd.DataFrame], start_cash: float = 1000.0,
+                    trend_filter: bool = True) -> dict:
+    """Paper-trade the bet-against-housing rules over all available history.
+
+    With trend_filter, a bet is only on while home builders also trade below their
+    200-day average: stress alone was early and costly on real 2006-2026 data."""
+    itb_px = px["ITB"]["adjclose"]
+    downtrend = (itb_px < itb_px.rolling(200, min_periods=200).mean()).reindex(idx.index).fillna(False)
     itb_ret = px["ITB"]["adjclose"].pct_change().reindex(idx.index).fillna(0.0)
     srs_ret = (px["SRS"]["adjclose"].pct_change().reindex(idx.index) if "SRS" in px else
                pd.Series(np.nan, index=idx.index))
@@ -143,9 +149,10 @@ def playbook_replay(idx: pd.Series, px: dict[str, pd.DataFrame], start_cash: flo
         streak = streak + 1 if x >= ENTER else 0
         if cooldown:
             cooldown -= 1
-        if not on and streak >= CONFIRM_DAYS and not cooldown:
+        trend_ok = bool(downtrend.loc[ts]) or not trend_filter
+        if not on and streak >= CONFIRM_DAYS and not cooldown and trend_ok:
             on = True
-        elif on and x < EXIT:
+        elif on and (x < EXIT or not trend_ok):
             on = False
         states.append(on)
     signal = pd.Series(states, index=idx.index)
