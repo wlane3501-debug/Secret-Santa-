@@ -78,6 +78,21 @@ export APCA_API_KEY_ID=...  APCA_API_SECRET_KEY=...
 python -m ai_trader paper --symbols AAPL,MSFT,NVDA -v
 ```
 
+Any number of stocks works. Put them in a text file (one or more per line, `#` for
+comments) and pass `--symbols-file watchlist.txt`; `--max-positions N` sets how many may
+be held at once (default 4).
+* **Fast with many stocks.** Prices arrive in batched requests (50 symbols each), and
+  after the warm start each poll downloads only the newest bars.
+* **Every order is sent.** One rejected order (for example, a stock that can't be
+  shorted) is reported in the app and never blocks the others. A flip from long to
+  short is sent as close-then-open.
+* **Outside positions are left alone.** A stock already held in the account when the
+  desk starts (from another bot, or bought by hand) is marked hands-off, and the desk
+  won't trade it.
+* **The Lab keeps a fixed list.** Its 90-day test keeps the list it started with, so the
+  contest stays fair. A changed list only takes effect if no trading day has been
+  recorded yet.
+
 This uses the paper endpoint by default. Real money needs both `--live` **and**
 `AI_TRADER_ALLOW_LIVE=yes`. The live adapter (`live.py`) follows Alpaca's
 documented v2 REST API but has not been exercised against a real account yet, so

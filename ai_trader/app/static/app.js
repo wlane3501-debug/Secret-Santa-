@@ -167,12 +167,16 @@ function renderHome(st) {
   if (st.status.killed) flags.push(el("span", { class: "flag" }, "⛔ Kill switch: " + st.status.kill_reason));
   if (st.status.halted_today) flags.push(el("span", { class: "flag" }, "⚠ Daily loss limit hit: done for today"));
   if (st.status.paused) flags.push(el("span", { class: "flag neutral" }, "⏸ New trades paused"));
+  for (const [sym, q] of Object.entries(st.status.hands_off || {}))
+    flags.push(el("span", { class: "flag neutral" }, `✋ ${sym}: ${q} shares already held outside this desk, so it won't trade ${sym}`));
+  for (const e of st.status.order_errors || []) flags.push(el("span", { class: "flag" }, "⚠ Order rejected · " + e));
   fill(sc, 
     el("div", { class: "pill " + (live ? "live" : "paper") },
       el("span", { class: "dot " + (live ? "good" : "paper"), "aria-hidden": "true" }),
       live ? ({ live: "Trading real money", paper: "Trading the paper account", demo: "Trading (simulated money)" })[st.account]
            : "Shadow mode · no capital at risk"),
     el("div", { class: "muted small" }, st.status.capital_reason),
+    st.status.symbols ? el("div", { class: "muted small" }, `Watching ${st.status.symbols} stocks · up to ${st.status.max_positions} held at once`) : null,
     flags.length ? el("div", { class: "flags" }, flags) : null,
   );
 

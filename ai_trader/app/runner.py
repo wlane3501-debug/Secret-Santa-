@@ -80,6 +80,7 @@ class DeskRunner:
         self.trend_strength = trend_strength
         self.lock = threading.RLock()
         self.clock: pd.Timestamp | None = None
+        self._fwd_cache: dict | None = None
         self.error: str | None = None
         self.session = None
         self._stop = threading.Event()
@@ -134,8 +135,14 @@ class DeskRunner:
         """Start (or resume) the real-data forward tournament and catch up on finished sessions."""
         path = Path.home() / ".ai_trader" / "proving_ground" / "forward_alpaca.pkl"
         if self.forward is None:
-            self.forward = ForwardTournament.load_or_new(path, source="real market data (Alpaca, paper)",
-                                                         symbols=self.symbols, start=date.today())
+            ft = ForwardTournament.load_or_new(path, source="real market data (Alpaca, paper)",
+                                               symbols=self.symbols, start=date.today())
+            if ft.symbols != self.symbols and not ft.processed:
+                # the list changed before the contest really started: start it on the new list
+                ft = ForwardTournament(source=ft.source, symbols=self.symbols, start=ft.start, path=path)
+            elif ft.symbols != self.symbols:
+                log.info("forward tournament keeps its original %d symbols for a fair 90 days", len(ft.symbols))
+            self.forward = ft
         ft, broker = self.forward, self.session.broker
         now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
         last = date.fromisoformat(ft.processed[-1]) if ft.processed else None
@@ -185,7 +192,15 @@ class DeskRunner:
     def forward_state(self) -> dict:
         if self.forward is None:
             return {"status": "waiting", "note": "Starts with the first completed trading day."}
-        return clean({"status": "running", **self.forward.snapshot()})
+        ft = self.forward
+        # A day with many stocks takes a while to process: show the last results meanwhile.
+        if not ft.lock.acquire(timeout=0.5):
+            return {**(self._fwd_cache or {"status": "running"}), "updating": True}
+        try:
+            self._fwd_cache = clean({"status": "running", **ft.snapshot()})
+        finally:
+            ft.lock.release()
+        return self._fwd_cache
 
     def bars(self, symbol: str, n: int = 240) -> dict:
         with self.lock:
@@ -398,6 +413,9 @@ class DeskRunner:
                     "paused": d.paused, "force_paper": d.force_paper,
                     "killed": risk.killed, "kill_reason": risk.kill_reason,
                     "halted_today": risk.halted_for_day,
+                    "hands_off": dict(self.session.hands_off) if self.session else {},
+                    "order_errors": list(self.session.order_errors[:5]) if self.session else [],
+                    "symbols": len(self.symbols), "max_positions": d.cfg.risk.max_open_positions,
                 },
                 "equity": _num(equity), "start_equity": _num(start),
                 "day_pnl": _num(equity - risk.day_start_equity),

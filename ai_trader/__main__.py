@@ -16,6 +16,7 @@ import argparse
 import json
 import logging
 import os
+from pathlib import Path
 
 from .backtest import run_backtest, walk_forward
 from .config import TraderConfig
@@ -43,7 +44,24 @@ def _cfg(args) -> TraderConfig:
     if getattr(args, "llm", False):
         cfg.llm.enabled = True
         cfg.llm.budget_usd = args.llm_budget
+    if getattr(args, "max_positions", None):
+        cfg.risk.max_open_positions = args.max_positions
     return cfg
+
+
+def parse_symbols(text: str = "", path: str | None = None) -> list[str]:
+    """Symbols from a comma list and/or a watchlist file (one or more per line, # for comments)."""
+    raw = [text or ""]
+    if path:
+        for line in Path(path).read_text(encoding="utf-8-sig").splitlines():
+            raw.append(line.split("#", 1)[0])
+    out = []
+    for chunk in raw:
+        for s in chunk.replace(",", " ").split():
+            s = s.strip().upper()
+            if s and s not in out:
+                out.append(s)
+    return out
 
 
 def main(argv=None) -> None:
@@ -60,17 +78,21 @@ def main(argv=None) -> None:
     bt.add_argument("--out", help="directory for trades.csv, equity.csv, journal.jsonl, report.json")
 
     pp = sub.add_parser("paper", help="trade an Alpaca account (paper by default)")
-    pp.add_argument("--symbols", required=True)
+    pp.add_argument("--symbols", default="")
     pp.add_argument("--live", action="store_true", help="REAL MONEY: also needs AI_TRADER_ALLOW_LIVE=yes")
 
     ap_ = sub.add_parser("app", help="run the phone-friendly web app")
     ap_.add_argument("--host", default="127.0.0.1", help="0.0.0.0 to allow other devices on your network")
     ap_.add_argument("--port", type=int, default=8000)
     ap_.add_argument("--alpaca", action="store_true", help="drive an Alpaca account instead of the demo market")
-    ap_.add_argument("--symbols", default="AAPL,MSFT,NVDA", help="with --alpaca")
+    ap_.add_argument("--symbols", default="", help="with --alpaca: comma list (default AAPL,MSFT,NVDA)")
     ap_.add_argument("--live", action="store_true", help="REAL MONEY (with --alpaca): also needs AI_TRADER_ALLOW_LIVE=yes")
     ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
     ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
+
+    for p in (pp, ap_):
+        p.add_argument("--symbols-file", help="watchlist file: any number of symbols, one or more per line")
+        p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 4)")
 
     for p in (bt, pp, ap_):
         p.add_argument("--equity", type=float, default=100_000)
@@ -89,7 +111,8 @@ def main(argv=None) -> None:
         from .app.server import serve
 
         if args.alpaca:
-            runner = DeskRunner("alpaca", [x.strip().upper() for x in args.symbols.split(",")], cfg, live=args.live)
+            syms = parse_symbols(args.symbols, args.symbols_file) or ["AAPL", "MSFT", "NVDA"]
+            runner = DeskRunner("alpaca", syms, cfg, live=args.live)
         else:
             runner = DeskRunner("demo", cfg=cfg, speed=args.speed, trend_strength=args.trend_strength)
         serve(runner, args.host, args.port)
@@ -98,7 +121,10 @@ def main(argv=None) -> None:
     if args.cmd == "paper":
         from .live import run_live
 
-        run_live([s.strip().upper() for s in args.symbols.split(",")], cfg, live=args.live)
+        syms = parse_symbols(args.symbols, args.symbols_file)
+        if not syms:
+            ap.error("paper needs --symbols or --symbols-file")
+        run_live(syms, cfg, live=args.live)
         return
 
     data = _data(args)

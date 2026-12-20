@@ -72,23 +72,28 @@ class AlpacaBroker:
         r.raise_for_status()
         log.info("order sent: %s", body)
 
-    def bars(self, symbols: list[str], days: int = 7, end: datetime | None = None) -> dict[str, pd.DataFrame]:
-        """5-minute regular-session bars for the `days` calendar days before `end` (default now)."""
+    CHUNK = 50  # symbols per data request (keeps URLs short; pages handle the rest)
+
+    def bars(self, symbols: list[str], days: int = 7, end: datetime | None = None,
+             start: datetime | None = None) -> dict[str, pd.DataFrame]:
+        """5-minute regular-session bars from `start` (default: `days` calendar days before `end`) to `end`."""
         end = end or datetime.now(timezone.utc)
-        start = (end - timedelta(days=days)).isoformat()
+        start_s = (start or (end - timedelta(days=days))).isoformat()
         out: dict[str, list] = {s: [] for s in symbols}
-        token = None
-        while True:
-            params = {"symbols": ",".join(symbols), "timeframe": "5Min", "start": start, "end": end.isoformat(),
-                      "limit": 10000, "feed": self.feed, "adjustment": "raw"}
-            if token:
-                params["page_token"] = token
-            data = self._get(f"{DATA_URL}/v2/stocks/bars", **params)
-            for sym, rows in (data.get("bars") or {}).items():
-                out[sym].extend(rows)
-            token = data.get("next_page_token")
-            if not token:
-                break
+        for i in range(0, len(symbols), self.CHUNK):
+            chunk = symbols[i:i + self.CHUNK]
+            token = None
+            while True:
+                params = {"symbols": ",".join(chunk), "timeframe": "5Min", "start": start_s, "end": end.isoformat(),
+                          "limit": 10000, "feed": self.feed, "adjustment": "raw"}
+                if token:
+                    params["page_token"] = token
+                data = self._get(f"{DATA_URL}/v2/stocks/bars", **params)
+                for sym, rows in (data.get("bars") or {}).items():
+                    out.setdefault(sym, []).extend(rows)
+                token = data.get("next_page_token")
+                if not token:
+                    break
         frames = {}
         for sym, rows in out.items():
             if not rows:
@@ -112,23 +117,37 @@ def target_positions(desk: Desk) -> dict[str, int]:
 
 
 class LiveSession:
-    """A Desk wired to a broker. Call warm_start() once, then step() repeatedly."""
+    """A Desk wired to a broker. Call warm_start() once, then step() repeatedly.
+
+    Any number of symbols is fine: bars come in batched requests, and after the warm
+    start only the newest bars are downloaded each poll."""
+
+    HISTORY_SESSIONS = 6  # sessions of 5-minute bars kept per symbol for the features
 
     def __init__(self, symbols: list[str], cfg: TraderConfig | None = None, live: bool = False,
                  broker: AlpacaBroker | None = None):
-        self.symbols = symbols
+        self.symbols = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
         self.cfg = cfg or TraderConfig()
         self.broker = broker or AlpacaBroker(live=live)
         self.cfg.risk.starting_equity = self.broker.equity()
         self.desk = Desk(self.cfg)
         self.last_seen: dict[str, pd.Timestamp] = {}
+        self.history: dict[str, pd.DataFrame] = {}
+        self.hands_off: dict[str, float] = {}  # symbols already held outside this desk: never traded
+        self.order_errors: list[str] = []
         self.market_open = False
 
     def warm_start(self, days: int = 10) -> None:
         """Replay recent history so analyst weights and the performance monitor
         begin with evidence, then reset the books to the real account."""
         cfg, desk = self.cfg, self.desk
+        # Positions this desk didn't open (another bot, or you by hand) are left alone.
+        held = {s: q for s, q in self.broker.positions().items() if q}
+        self.hands_off = {s: q for s, q in held.items() if s in self.symbols}
+        for s, q in self.hands_off.items():
+            log.warning("%s is already held in the account (%g shares) - the desk will not trade it", s, q)
         for s, df in self.broker.bars(self.symbols, days=days).items():
+            self.history[s] = df
             done = compute_features(df, cfg.strategy.no_entry_first_bars).iloc[:-1]  # newest bar may be forming
             for _, row in done.iterrows():
                 desk.on_bar(s, row)
@@ -140,7 +159,23 @@ class LiveSession:
         desk.equity_curve.clear()
         desk.risk.peak_equity = desk.portfolio.equity()
         desk.risk.killed = False
-        log.info("warm start done; monitor live=%s t=%.2f", desk.monitor.live, desk.monitor.t_stat)
+        log.info("warm start done on %d symbols; monitor live=%s t=%.2f", len(self.symbols), desk.monitor.live,
+                 desk.monitor.t_stat)
+
+    def _fresh_bars(self) -> dict[str, pd.DataFrame]:
+        """Merge only the newest bars into each symbol's history (one small batched request)."""
+        seen = [t for s, t in self.last_seen.items() if s in self.history]
+        if len(seen) < len(self.symbols) or not seen:
+            fresh = self.broker.bars(self.symbols, days=5)
+        else:
+            since = (min(seen) - pd.Timedelta(minutes=30)).tz_localize("America/New_York").tz_convert("UTC")
+            fresh = self.broker.bars(self.symbols, start=since.to_pydatetime())
+        for s, df in fresh.items():
+            h = pd.concat([self.history.get(s, df.iloc[:0]), df])
+            h = h[~h.index.duplicated(keep="last")].sort_index()
+            days_ = h.index.normalize().unique()
+            self.history[s] = h[h.index.normalize() >= days_[max(0, len(days_) - self.HISTORY_SESSIONS)]]
+        return {s: self.history[s] for s in fresh}
 
     def step(self) -> bool:
         """Process any newly closed bars and reconcile. Returns True if anything happened."""
@@ -149,7 +184,7 @@ class LiveSession:
             return False
         now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
         progressed = False
-        for s, df in self.broker.bars(self.symbols, days=5).items():
+        for s, df in self._fresh_bars().items():
             f = compute_features(df, self.cfg.strategy.no_entry_first_bars)
             closed = f[f.index + pd.Timedelta(minutes=5) <= now]
             for ts, row in closed[closed.index > self.last_seen.get(s, pd.Timestamp.min)].iterrows():
@@ -162,11 +197,27 @@ class LiveSession:
         return progressed
 
     def reconcile(self) -> None:
+        """Send every order needed to match the desk's targets. One rejected order never
+        blocks the others; a flip from long to short is sent as close-then-open."""
         want = target_positions(self.desk)
         have = self.broker.positions()
-        for s in set(want) | set(have):
-            if s in self.symbols:
-                self.broker.market_order(s, want.get(s, 0) - have.get(s, 0))
+        errors = []
+        for s in sorted(set(want) | set(have)):
+            if s not in self.symbols or s in self.hands_off:
+                continue
+            w, h = want.get(s, 0), have.get(s, 0)
+            if w == h:
+                continue
+            legs = [-h, w] if h and w and (h > 0) != (w > 0) else [w - h]
+            for qty in legs:
+                try:
+                    self.broker.market_order(s, qty)
+                except Exception as e:  # e.g. not shortable, halted, buying power
+                    msg = getattr(getattr(e, "response", None), "text", "") or str(e)
+                    errors.append(f"{s}: {msg[:160]}")
+                    log.warning("order for %s (%g) rejected: %s", s, qty, msg[:200])
+                    break
+        self.order_errors = (errors + self.order_errors)[:20]
         log.info("equity=%.2f trading_live=%s t=%.2f", self.broker.equity(), self.desk.trading_live,
                  self.desk.monitor.t_stat)
 

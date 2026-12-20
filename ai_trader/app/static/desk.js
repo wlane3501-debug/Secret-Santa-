@@ -282,7 +282,7 @@ const Desk = (() => {
       const pctDone = Math.min(100, Math.round(f.day / f.days * 100));
       fill($("fwd"),
         el("div", { class: "fwd-head" },
-          el("div", {}, el("div", { class: "muted small" }, `Live 90-day test · ${f.source}`),
+          el("div", {}, el("div", { class: "muted small" }, `Live 90-day test · ${f.source} · ${(f.symbols || []).length} stocks` + (f.updating ? " · updating today…" : "")),
             el("div", { class: "fwd-day" }, `Day ${f.day} of ${f.days}`), el("div", { class: "muted small" }, `${f.start} → ${f.end} · ${f.sessions} trading sessions · cuts at day 30 and 60`)),
           el("div", { class: "progress", role: "progressbar", "aria-valuenow": pctDone, "aria-valuemin": 0, "aria-valuemax": 100 }, el("div", { style: `width:${pctDone}%` }))),
         A ? el("table", { class: "grid-table" },
