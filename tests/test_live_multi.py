@@ -105,3 +105,38 @@ def test_watchlist_file(tmp_path):
     f.write_text("# my list\nspy, aapl\nMSFT NVDA  # chips\n\naapl\n", encoding="utf-8")
     assert parse_symbols("amd", str(f)) == ["AMD", "SPY", "AAPL", "MSFT", "NVDA"]
     assert parse_symbols("", None) == []
+
+
+def test_live_session_is_not_treated_as_ending_on_every_bar():
+    from ai_trader.features import compute_features
+
+    df = synthetic_market(days=2, seed=1)
+    part = df.iloc[: 78 + 40]  # the second day is only 40 bars in
+    f = compute_features(part, 6, open_session=True)
+    assert f.iloc[-1].bar_of_day == 39 and f.iloc[-1].bars_in_day == 77
+    full = compute_features(df, 6)
+    cols = ["bar_of_day", "bars_in_day", "vwap", "or_high"]
+    assert f.iloc[:78][cols].equals(full.iloc[:78][cols])  # finished days are unchanged
+
+
+def test_live_desk_trades_mid_session_and_is_flat_by_1550():
+    """Feed a day bar by bar, recomputing features each time as the live session does."""
+    from ai_trader.features import compute_features
+    from ai_trader.orchestrator import Desk
+
+    df = synthetic_market(days=4, seed=7, trend_strength=3)
+    desk = Desk()
+    days = df.index.normalize().unique()
+    for ts, row in compute_features(df[df.index.normalize() < days[-1]], 6).iterrows():
+        desk.on_bar("SYN", row)
+    today = df[df.index.normalize() == days[-1]]
+    entries_before = sum(j["event"].endswith("ENTRY") for j in desk.journal)
+    for i in range(1, len(today) + 1):
+        hist = pd.concat([df[df.index.normalize() < days[-1]], today.iloc[:i]])
+        row = compute_features(hist, 6, open_session=True).iloc[-1]
+        if row.name.strftime("%H:%M") > "15:50":
+            break  # never processed live before the close
+        desk.on_bar("SYN", row)
+    entries_today = sum(j["event"].endswith("ENTRY") for j in desk.journal) - entries_before
+    assert entries_today > 0
+    assert desk.portfolio.get("SYN") is None  # flat by the 15:50 bar
