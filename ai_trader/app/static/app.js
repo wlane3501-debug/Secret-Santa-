@@ -176,6 +176,8 @@ function renderHome(st) {
       live ? ({ live: "Trading real money", paper: "Trading the paper account", demo: "Trading (simulated money)" })[st.account]
            : "Shadow mode · no capital at risk"),
     el("div", { class: "muted small" }, st.status.capital_reason),
+    st.status.phase ? el("div", { class: "phase " + st.status.phase.name },
+      ({ learning: "👀 ", trading: "▶ ", closing: "⏳ ", closed: "🌙 " })[st.status.phase.name] + st.status.phase.text) : null,
     st.status.symbols ? el("div", { class: "muted small" }, `Watching ${st.status.symbols} stocks · up to ${st.status.max_positions} held at once`) : null,
     flags.length ? el("div", { class: "flags" }, flags) : null,
   );

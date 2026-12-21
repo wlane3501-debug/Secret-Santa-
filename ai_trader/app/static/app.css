@@ -553,3 +553,7 @@ details.round summary, .card details summary { cursor: pointer; font-weight: 700
 .hq-tools { flex-wrap: wrap; justify-content: flex-end; }
 .hq-tools .btn.tiny { min-height: 32px; font-size: 13px; padding: 0 10px; white-space: nowrap; }
 @media (max-width: 480px) { .hq-tools .weather { flex-basis: 100%; text-align: right; } }
+
+.phase { font-weight: 700; font-size: 14px; padding: 6px 10px; border-radius: 10px; background: var(--track); align-self: flex-start; }
+.phase.trading { background: var(--pill-live-bg); }
+.phase.learning { background: color-mix(in srgb, var(--series-1) 18%, transparent); }

@@ -148,7 +148,7 @@ class LiveSession:
             log.warning("%s is already held in the account (%g shares) - the desk will not trade it", s, q)
         for s, df in self.broker.bars(self.symbols, days=days).items():
             self.history[s] = df
-            done = compute_features(df, cfg.strategy.no_entry_first_bars, open_session=True).iloc[:-1]  # newest may be forming
+            done = compute_features(df, cfg.strategy.opening_range_bars, open_session=True).iloc[:-1]  # newest may be forming
             for _, row in done.iterrows():
                 desk.on_bar(s, row)
             if len(done):
@@ -185,7 +185,7 @@ class LiveSession:
         now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
         progressed = False
         for s, df in self._fresh_bars().items():
-            f = compute_features(df, self.cfg.strategy.no_entry_first_bars, open_session=True)
+            f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True)
             closed = f[f.index + pd.Timedelta(minutes=5) <= now]
             for ts, row in closed[closed.index > self.last_seen.get(s, pd.Timestamp.min)].iterrows():
                 self.desk.on_bar(s, row)

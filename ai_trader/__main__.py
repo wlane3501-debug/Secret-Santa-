@@ -46,6 +46,12 @@ def _cfg(args) -> TraderConfig:
         cfg.llm.budget_usd = args.llm_budget
     if getattr(args, "max_positions", None):
         cfg.risk.max_open_positions = args.max_positions
+    if getattr(args, "start_trading", None):
+        hh, mm = (int(x) for x in args.start_trading.split(":"))
+        minutes = (hh * 60 + mm) - (9 * 60 + 30)
+        if minutes < 5 or minutes % 5:
+            raise SystemExit("--start-trading must be a 5-minute mark after 9:35, e.g. 10:30")
+        cfg.strategy.no_entry_first_bars = minutes // 5 - 1  # decide on the close of the bar ending then
     return cfg
 
 
@@ -93,6 +99,8 @@ def main(argv=None) -> None:
     for p in (pp, ap_):
         p.add_argument("--symbols-file", help="watchlist file: any number of symbols, one or more per line")
         p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 4)")
+        p.add_argument("--start-trading", metavar="HH:MM",
+                       help="Eastern time of the first trade; before it the team only watches and learns (default 10:30)")
 
     for p in (bt, pp, ap_):
         p.add_argument("--equity", type=float, default=100_000)

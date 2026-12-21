@@ -189,6 +189,24 @@ class DeskRunner:
         with self._intel_lock:
             return clean(dict(self.intel))
 
+    def _phase(self) -> dict:
+        """Where the trading day is, by the desk's clock (Eastern)."""
+        sc = self.desk.cfg.strategy
+        first = 9 * 60 + 30 + 5 * (sc.no_entry_first_bars + 1)
+        live_day = self.desk.cfg.bars_per_day - (1 if self.mode == "alpaca" else 0)  # live acts on 15:50 last
+        last = 9 * 60 + 30 + 5 * (live_day - sc.no_entry_last_bars)
+        hm = lambda m: f"{m // 60 if m // 60 <= 12 else m // 60 - 12}:{m % 60:02d}"
+        if self.mode == "alpaca" and self.session is not None and not self.session.market_open:
+            return {"name": "closed", "text": "Market closed", "first": hm(first), "last": hm(last)}
+        now = (self.clock.hour * 60 + self.clock.minute) if self.clock is not None else 0
+        if now < first:
+            name, text = "learning", f"Watching and learning until {hm(first)} ET. No trades yet"
+        elif now < last:
+            name, text = "trading", f"Trading window open until {hm(last)} ET"
+        else:
+            name, text = "closing", "Managing open trades only. All flat by the close"
+        return {"name": name, "text": text, "first": hm(first), "last": hm(last)}
+
     def forward_state(self) -> dict:
         if self.forward is None:
             return {"status": "waiting", "note": "Starts with the first completed trading day."}
@@ -287,7 +305,7 @@ class DeskRunner:
                                        start_price=prices[s], trend_strength=self.trend_strength)
                 # Keep a few days of history so indicators are warm across chunks.
                 data[s] = (pd.concat([history[s], new]) if s in history else new, new.index[0])
-            feats = {s: compute_features(df, self.cfg.strategy.no_entry_first_bars) for s, (df, _) in data.items()}
+            feats = {s: compute_features(df, self.cfg.strategy.opening_range_bars) for s, (df, _) in data.items()}
             rows = {s: f[f.index >= data[s][1]].to_dict("index") for s, f in feats.items()}
             timeline = sorted(set().union(*(r.keys() for r in rows.values())))
             if self.forward is None:
@@ -416,6 +434,7 @@ class DeskRunner:
                     "hands_off": dict(self.session.hands_off) if self.session else {},
                     "order_errors": list(self.session.order_errors[:5]) if self.session else [],
                     "symbols": len(self.symbols), "max_positions": d.cfg.risk.max_open_positions,
+                    "phase": self._phase(),
                 },
                 "equity": _num(equity), "start_equity": _num(start),
                 "day_pnl": _num(equity - risk.day_start_equity),

@@ -59,7 +59,10 @@ class StrategyConfig:
     target_atr: float = 3.0
     trail_atr: float = 2.0
     breakeven_at_r: float = 1.0  # move stop to entry once trade is +1R
-    no_entry_first_bars: int = 6  # let the opening range form (30 min on 5m bars)
+    opening_range_bars: int = 6  # the opening range is the first 30 minutes
+    # First entry decision is on the close of bar 11 (10:25-10:30), i.e. at 10:30 ET with a full
+    # hour of data. Before that the team only watches: signals, trends and skill weights update.
+    no_entry_first_bars: int = 11
     no_entry_last_bars: int = 12  # no new risk in the last hour: targets need time to work
     learning_rate: float = 2.0  # online re-weighting speed of analyst agents
     learning_horizon: int = 6  # bars ahead used to grade each analyst signal

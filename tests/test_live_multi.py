@@ -140,3 +140,61 @@ def test_live_desk_trades_mid_session_and_is_flat_by_1550():
     entries_today = sum(j["event"].endswith("ENTRY") for j in desk.journal) - entries_before
     assert entries_today > 0
     assert desk.portfolio.get("SYN") is None  # flat by the 15:50 bar
+
+
+def test_no_trades_before_1030_but_the_team_learns_from_the_open():
+    from ai_trader.backtest import run_backtest
+    from ai_trader.config import TraderConfig
+    from ai_trader.orchestrator import Desk
+
+    cfg = TraderConfig()
+    data = {"SYN": synthetic_market(days=6, seed=11, trend_strength=3)}
+    desk = Desk(cfg)
+    run_backtest(data, cfg, desk)
+    entries = [pd.Timestamp(j["time"]) for j in desk.journal if j["event"].endswith("ENTRY")]
+    assert entries and all(t.strftime("%H:%M") >= "10:30" for t in entries)
+    # the team still grades its signals on every bar from the open
+    assert desk.strategist.weights and any(abs(w - 1.0) > 1e-9 for w in desk.strategist.weights.values())
+
+
+def test_entry_gate_opens_on_the_bar_that_closes_at_1030():
+    from types import SimpleNamespace
+    from ai_trader.agents.risk import RiskManager
+    from ai_trader.config import TraderConfig
+    from ai_trader.portfolio import Portfolio
+
+    cfg = TraderConfig()
+    rm = RiskManager(cfg.risk, cfg.strategy, cfg.costs)
+    p = SimpleNamespace(symbol="SYN", direction=1)
+    pf = Portfolio(1000)
+    def gate(bar):  # only the timing check matters here; later checks need a full proposal
+        try:
+            return rm.review(p, pd.Series({"bar_of_day": bar, "bars_in_day": 78, "vol_ratio": float("nan")}), pf).reason
+        except AttributeError:
+            return "past the timing check"
+    assert gate(10) == "outside entry window"  # 10:20-10:25 bar, closes 10:25
+    assert gate(11) != "outside entry window"  # 10:25-10:30 bar, closes 10:30
+
+
+def test_start_trading_option():
+    from ai_trader.__main__ import _cfg
+    import argparse
+
+    ns = argparse.Namespace(equity=1000, no_monitor=False, start_trading="10:30", max_positions=None)
+    assert _cfg(ns).strategy.no_entry_first_bars == 11
+    ns.start_trading = "10:00"
+    assert _cfg(ns).strategy.no_entry_first_bars == 5
+
+
+def test_default_desk_never_touches_claude():
+    import subprocess, sys
+    code = ("import sys\n"
+            "from ai_trader.config import TraderConfig\n"
+            "from ai_trader.orchestrator import Desk\n"
+            "from ai_trader.backtest import run_backtest\n"
+            "from ai_trader.data import synthetic_market\n"
+            "cfg = TraderConfig(); d = Desk(cfg)\n"
+            "run_backtest({'SYN': synthetic_market(days=2, seed=3)}, cfg, d)\n"
+            "assert cfg.zero_cost and not cfg.llm.enabled and d.reviewer.calls == 0\n"
+            "assert 'anthropic' not in sys.modules, 'Claude client was loaded'\n")
+    subprocess.run([sys.executable, "-c", code], check=True)
