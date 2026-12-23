@@ -573,6 +573,17 @@ def grade(study: dict, exam: dict) -> tuple[str, str, float]:
 
 
 def master_score(entries: list[dict]) -> list[dict]:
+    # Students often converge on the same recipe: rank it once and credit everyone who found it.
+    seen: dict[tuple, dict] = {}
+    unique = []
+    for e in entries:
+        k = (e["market"], e.get("by"), e["what"], e["exam"].get("trades"), e["exam"].get("t"))
+        if k in seen:
+            seen[k].setdefault("also", []).append(e["name"].replace("'s method", ""))
+            continue
+        seen[k] = e
+        unique.append(e)
+    entries[:] = unique
     for e in entries:
         e["grade"], e["verdict"], e["score"] = grade(e["study"], e["exam"])
         e["score"] = round(e["score"], 2)

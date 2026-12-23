@@ -42,6 +42,7 @@ window.Academy = (() => {
       el("div", { class: "ac-pick-head" }, el("span", { class: "ac-grade g-" + e.grade }, e.grade), el("b", {}, e.name),
         el("span", { class: "chip small" }, e.market)),
       el("div", { class: "small" }, e.what),
+      e.also ? el("div", { class: "muted small" }, `Also found by ${e.also.join(", ")}`) : null,
       el("div", { class: "muted small" }, `${e.by} · exam: ${e.exam.trades} trades, ${e.exam.win_rate}% won, ${R(e.exam.avg_r)} a trade, score ${num(e.exam.t)}`));
     return el("div", {},
       use.length ? el("div", {}, el("h3", {}, "Methods we should use"), el("div", { class: "ac-picks" }, use.slice(0, 6).map(card)))

@@ -132,3 +132,11 @@ def test_crypto_class_uses_wide_stops_and_restarts_when_the_space_changes():
     assert out["generation"] == 2 and state["crypto"]["wide"] == A.WIDE["crypto"]
     assert all(s["recipe"]["stop_atr"] >= 2.5 for s in state["crypto"]["students"])
     assert A.random_recipe(random.Random(0), ["orb"])["stop_atr"] <= 3.0
+
+
+def test_master_scorer_merges_students_who_found_the_same_recipe():
+    ex = {"trades": 100, "t": 2.5, "pf": 1.3, "avg_r": 0.1}
+    e = lambda n: {"name": f"{n}'s method", "market": "stocks", "by": "Free Thinkers", "what": "same",
+                   "study": {"trades": 100, "t": 2.0}, "exam": dict(ex)}
+    out = A.master_score([e("Ann"), e("Bo"), e("Cy")])
+    assert len(out) == 1 and out[0]["also"] == ["Bo", "Cy"]
