@@ -506,6 +506,9 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         students = [{"recipe": {"signals": [k], "need": 1, **DEFAULT_EXIT}} for _, k in ranked[:STUDENTS_PER_CLASS]]
     while len(students) < STUDENTS_PER_CLASS:
         students.append({"recipe": random_recipe(rng, pool, wide)})
+    if m.name == "crypto":  # long only: keep the recipes honest about it
+        for s_ in students:
+            s_["recipe"]["side"] = "long"
     names = iter(rng.sample(STUDENT_NAMES, len(STUDENT_NAMES)))
     for s in students:
         s.setdefault("name", next(names))
@@ -531,6 +534,8 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
                            else a["recipe"], pool, exits_only, wide)
             if exits_only:
                 child["signals"] = a["recipe"]["signals"]
+            if m.name == "crypto":
+                child["side"] = "long"
             kids.append({"recipe": child, "name": spare.pop() if spare else f"S{rng.randint(100, 999)}",
                          "teacher": a["name"]})
         students = keep + kids
