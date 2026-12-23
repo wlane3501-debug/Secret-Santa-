@@ -219,13 +219,13 @@ def s_opening_drive(m, p):
 
 def s_gap_go(m, p):
     g, bar, z = m.x("gap"), m.bar, m.x("day_z")
-    at = bar == 3
+    at = bar == 6  # 10:00, when every method's trading window opens
     return _sig(at & (g > 2) & (z > 0), at & (g < -2) & (z < 0))
 
 
 def s_gap_fade(m, p):
     g, bar, z = m.x("gap"), m.bar, m.x("day_z")
-    at = bar == 3
+    at = bar == 6  # 10:00, when every method's trading window opens
     return _sig(at & (g < -2) & (z > 0), at & (g > 2) & (z < 0))
 
 
@@ -269,8 +269,8 @@ CATALOG: dict[str, tuple[str, str, callable, str]] = {
     "volume_spike": ("Volume spike follow", "Follow a bar on 2.5x normal volume", s_volume_spike, "flow"),
     "order_flow": ("Order flow imbalance", "Follow strong buying or selling pressure in recent bars", s_order_flow, "flow"),
     "opening_drive": ("Opening drive", "At 10:00, follow a strong first half hour", s_opening_drive, "clock"),
-    "gap_go": ("Gap and go", "Follow a big opening gap that keeps going", s_gap_go, "clock"),
-    "gap_fade": ("Gap fade", "Fade a big opening gap that starts reversing", s_gap_fade, "clock"),
+    "gap_go": ("Gap and go", "At 10:00, follow a big opening gap that is still going", s_gap_go, "clock"),
+    "gap_fade": ("Gap fade", "At 10:00, fade a big opening gap that has started reversing", s_gap_fade, "clock"),
     "day_trend": ("Trend of the day", "After the first hour, join a day moving 1.5x its normal amount", s_day_trend, "trend"),
     "late_momentum": ("Power hour momentum", "Two hours before the close, join the day's direction", s_late_momentum, "clock"),
     "squeeze": ("Volatility squeeze", "After a quiet stretch, follow the first big bar", s_squeeze, "breakout"),

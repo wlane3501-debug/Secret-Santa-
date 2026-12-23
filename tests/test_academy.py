@@ -114,3 +114,10 @@ def test_cli_builds_the_other_desks_command():
     assert port == 8000 and "--crypto" not in cmd and "--max-positions" in cmd
     args.live = True
     assert _peer(args, crypto_config())[1] is None                          # never starts a real-money desk
+
+
+def test_every_stock_method_can_trade_inside_the_window():
+    from ai_trader.data import synthetic_market
+    m = A.Market("stocks", {f"S{i}": synthetic_market(days=60, seed=i) for i in range(4)})
+    silent = [k for k in A.CATALOG if len(A.simulate(m, {"signals": [k], **A.DEFAULT_EXIT})[0]) == 0]
+    assert silent == []
