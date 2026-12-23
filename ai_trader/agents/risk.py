@@ -45,6 +45,7 @@ class RiskManager:
         self.day_start_equity = risk.starting_equity
         self.current_day: pd.Timestamp | None = None
         self.trades_today: dict[str, int] = {}
+        self.lost_today: dict[str, int] = {}
         self.halted_for_day = False
         self.killed = False
         self.kill_reason = ""
@@ -60,6 +61,7 @@ class RiskManager:
         self.current_day = day
         self.day_start_equity = equity
         self.trades_today = {}
+        self.lost_today: dict[str, int] = {}  # symbol -> direction of a losing trade today
         self.halted_for_day = False
         # Positions are flat overnight and T+1 settlement has passed, so the whole
         # account is settled at the start of each session.
@@ -75,8 +77,10 @@ class RiskManager:
         if equity <= self.day_start_equity * (1 - self.cfg.daily_loss_limit):
             self.halted_for_day = True
 
-    def on_trade_closed(self, net_pnl: float) -> None:
+    def on_trade_closed(self, net_pnl: float, symbol: str | None = None, direction: int = 0) -> None:
         self.loss_streak = self.loss_streak + 1 if net_pnl < 0 else 0
+        if net_pnl < 0 and symbol:
+            self.lost_today[symbol] = direction
 
     @property
     def can_trade(self) -> bool:
@@ -100,6 +104,11 @@ class RiskManager:
         bar, n = int(row.bar_of_day), int(row.bars_in_day)
         if bar < s.no_entry_first_bars or bar >= n - s.no_entry_last_bars:
             return self._reject("outside entry window")
+        if s.no_flip_after_loss and self.lost_today.get(p.symbol, 0) == -p.direction:
+            return self._reject("no flipping sides after a loss today")
+        dz = getattr(row, "day_z", float("nan"))
+        if s.trend_block and dz == dz and p.direction * dz < -s.trend_block:
+            return self._reject("against the day's trend")
         if self.trades_today.get(p.symbol, 0) >= c.max_trades_per_day:
             return self._reject("max trades per day")
         if len(pf.all_positions()) >= c.max_open_positions:

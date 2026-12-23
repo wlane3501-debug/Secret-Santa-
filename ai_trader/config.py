@@ -59,6 +59,15 @@ class StrategyConfig:
     target_atr: float = 3.0
     trail_atr: float = 2.0
     breakeven_at_r: float = 1.0  # move stop to entry once trade is +1R
+    # Stops sized to each stock's normal 30-minute swing, not just one 5-minute bar's range:
+    # stop distance = max(stop_atr x ATR, stop_swing x typical 30-min move). 0 turns it off.
+    # A wider stop means fewer shares, so the dollars at risk per trade stay the same.
+    stop_swing: float = 1.5
+    # Don't fight a clear trend for the day: no longs when the stock is down more than
+    # trend_block "normal moves" since the open, no shorts when it is up that much. 0 = off.
+    trend_block: float = 1.5
+    # After a losing trade, no trade the opposite way in that stock for the rest of the day.
+    no_flip_after_loss: bool = True
     opening_range_bars: int = 6  # the opening range is the first 30 minutes
     # First entry decision is on the close of bar 11 (10:25-10:30), i.e. at 10:30 ET with a full
     # hour of data. Before that the team only watches: signals, trends and skill weights update.

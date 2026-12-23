@@ -8,6 +8,12 @@ from ai_trader.data import synthetic_market
 from ai_trader.live import AlpacaBroker, LiveSession
 
 
+@pytest.fixture(autouse=True)
+def _journal_in_tmp(tmp_path, monkeypatch):
+    """Live sessions in these tests write their day journal to a temp folder, not your home."""
+    monkeypatch.setattr(LiveSession, "_default_journal_dir", tmp_path / "journal", raising=False)
+
+
 class FakeBroker:
     def __init__(self, data, held=None, reject=()):
         self.data, self.held, self.reject = data, dict(held or {}), set(reject)
@@ -198,3 +204,64 @@ def test_default_desk_never_touches_claude():
             "assert cfg.zero_cost and not cfg.llm.enabled and d.reviewer.calls == 0\n"
             "assert 'anthropic' not in sys.modules, 'Claude client was loaded'\n")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_new_rules_trend_filter_no_flip_and_wider_stops():
+    from types import SimpleNamespace
+    from ai_trader.agents.risk import RiskManager
+    from ai_trader.config import TraderConfig
+    from ai_trader.portfolio import Portfolio
+
+    cfg = TraderConfig()
+    rm = RiskManager(cfg.risk, cfg.strategy, cfg.costs)
+    pf = Portfolio(100_000)
+
+    def reason(direction, day_z=0.0, sym="SYN"):
+        p = SimpleNamespace(symbol=sym, direction=direction)
+        row = pd.Series({"bar_of_day": 20, "bars_in_day": 78, "vol_ratio": float("nan"), "day_z": day_z})
+        try:
+            return rm.review(p, row, pf).reason
+        except AttributeError:
+            return "passed the new rules"
+
+    assert reason(+1, day_z=-2.0) == "against the day's trend"
+    assert reason(-1, day_z=+2.0) == "against the day's trend"
+    assert reason(+1, day_z=+2.0) == "passed the new rules"
+    rm.on_trade_closed(-50.0, "SYN", -1)  # a losing short
+    assert reason(+1) == "no flipping sides after a loss today"
+    assert reason(-1) == "passed the new rules"
+    assert reason(+1, sym="OTHER") == "passed the new rules"
+    rm.on_new_day(pd.Timestamp("2026-01-02"), 100_000)
+    assert reason(+1) == "passed the new rules"
+
+
+def test_stop_uses_the_30_minute_swing_when_it_is_wider():
+    from ai_trader.backtest import run_backtest
+    from ai_trader.config import TraderConfig
+    from ai_trader.features import compute_features
+
+    f = compute_features(synthetic_market(days=4, seed=5)).dropna(subset=["swing30", "atr"])
+    row = f.iloc[-20]
+    for swing in (0.0, 1.5):
+        cfg = TraderConfig(); cfg.strategy.stop_swing = swing
+        from ai_trader.agents.strategist import Strategist
+        from ai_trader.agents.analysts import default_analysts
+        st = Strategist(default_analysts(), cfg.strategy)
+        st.cfg.entry_threshold, st.cfg.min_agreement = 0.0, 0.0
+        p, _ = st.propose("SYN", 50, row)
+        dist = abs(p.entry_ref - p.stop)
+        assert abs(abs(p.target - p.entry_ref) - 2 * dist) < 1e-9  # reward:risk kept at 2
+        want = max(1.5 * row.atr, swing * row.swing30)
+        assert abs(dist - want) < 1e-9
+
+
+def test_live_session_saves_the_days_journal(tmp_path):
+    data = {"SYN": synthetic_market(days=7, seed=4, trend_strength=3)}
+    br = FakeBroker(data)
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    sess.warm_start()
+    assert not list(tmp_path.glob("*.jsonl"))  # the warm-start replay is not written
+    sess.desk.journal.append({"time": "t", "symbol": "SYN", "event": "ENTRY", "why": "test"})
+    sess.reconcile()
+    files = list(tmp_path.glob("*.jsonl"))
+    assert files and '"why": "test"' in files[0].read_text()

@@ -90,8 +90,12 @@ class Strategist:
         if not row.atr or math.isnan(row.atr) or row.atr <= 0:
             return None, consensus
         d = 1 if consensus > 0 else -1
-        stop = row.close - d * c.stop_atr * row.atr
-        target = row.close + d * c.target_atr * row.atr
+        dist = c.stop_atr * row.atr
+        swing = getattr(row, "swing30", float("nan"))
+        if c.stop_swing and swing == swing and swing > 0:
+            dist = max(dist, c.stop_swing * swing)
+        stop = row.close - d * dist
+        target = row.close + d * dist * c.target_atr / c.stop_atr  # keep the same reward:risk
         conviction = float(min(1.0, abs(consensus) * agreement / 0.6))
         return TradeProposal(symbol, d, conviction, float(row.close), float(stop), float(target), regime, signals), consensus
 

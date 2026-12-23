@@ -75,6 +75,11 @@ def compute_features(df: pd.DataFrame, opening_range_bars: int = 6, open_session
     f["vwap_dev"] = (close - f["vwap"]) / f["atr"]
 
     f["rv"] = f["ret1"].rolling(30, min_periods=10).std()
+    # Typical 30-minute move in price (about two sessions of history), for sizing stops.
+    f["swing30"] = (close - close.shift(6)).abs().rolling(156, min_periods=24).mean()
+    # How far the stock has moved since today's open, in units of its normal move for that long.
+    day_open = f.groupby(session)["open"].transform("first")
+    f["day_z"] = (close / day_open - 1) / (f["rv"] * np.sqrt(f["bar_of_day"] + 1))
     f["vol_ratio"] = (f["rv"] / f["rv"].rolling(300, min_periods=30).mean()).fillna(1.0)
     f["roc"] = (close / close.shift(12) - 1) / (f["rv"] * np.sqrt(12))
 

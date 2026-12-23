@@ -17,10 +17,12 @@ NOTE: written against Alpaca's documented v2 API; verify on a paper account firs
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pandas as pd
 import requests
@@ -125,7 +127,7 @@ class LiveSession:
     HISTORY_SESSIONS = 6  # sessions of 5-minute bars kept per symbol for the features
 
     def __init__(self, symbols: list[str], cfg: TraderConfig | None = None, live: bool = False,
-                 broker: AlpacaBroker | None = None):
+                 broker: AlpacaBroker | None = None, journal_dir: Path | None = None):
         self.symbols = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
         self.cfg = cfg or TraderConfig()
         self.broker = broker or AlpacaBroker(live=live)
@@ -136,6 +138,25 @@ class LiveSession:
         self.hands_off: dict[str, float] = {}  # symbols already held outside this desk: never traded
         self.order_errors: list[str] = []
         self.market_open = False
+        # Every decision of the trading day (entries with their reasons, exits with stop/target/
+        # end-of-day, orders sent and rejections) is appended to one file per day, so the day can
+        # be reviewed after the desk is closed. Warm-start replays are not written.
+        self.journal_dir = journal_dir or getattr(self, "_default_journal_dir", None) or Path.home() / ".ai_trader" / "journal"
+        self._journal_saved = 0
+
+    def _save_journal(self, extra: list[dict] | None = None) -> None:
+        rows = self.desk.journal[self._journal_saved:] + (extra or [])
+        self._journal_saved = len(self.desk.journal)
+        if not rows:
+            return
+        try:
+            self.journal_dir.mkdir(parents=True, exist_ok=True)
+            day = pd.Timestamp.now(tz="America/New_York").strftime("%Y-%m-%d")
+            with open(self.journal_dir / f"{day}.jsonl", "a", encoding="utf-8") as fh:
+                for r in rows:
+                    fh.write(json.dumps(r, default=str) + "\n")
+        except OSError as e:  # a full disk must never stop trading
+            log.warning("could not save the journal: %s", e)
 
     def warm_start(self, days: int = 10) -> None:
         """Replay recent history so analyst weights and the performance monitor
@@ -159,6 +180,7 @@ class LiveSession:
         desk.equity_curve.clear()
         desk.risk.peak_equity = desk.portfolio.equity()
         desk.risk.killed = False
+        self._journal_saved = len(desk.journal)
         log.info("warm start done on %d symbols; monitor live=%s t=%.2f", len(self.symbols), desk.monitor.live,
                  desk.monitor.t_stat)
 
@@ -201,7 +223,7 @@ class LiveSession:
         blocks the others; a flip from long to short is sent as close-then-open."""
         want = target_positions(self.desk)
         have = self.broker.positions()
-        errors = []
+        errors, sent = [], []
         for s in sorted(set(want) | set(have)):
             if s not in self.symbols or s in self.hands_off:
                 continue
@@ -212,12 +234,16 @@ class LiveSession:
             for qty in legs:
                 try:
                     self.broker.market_order(s, qty)
+                    sent.append({"time": str(pd.Timestamp.now(tz="America/New_York").tz_localize(None)),
+                                 "symbol": s, "event": "ORDER SENT", "qty": qty})
                 except Exception as e:  # e.g. not shortable, halted, buying power
                     msg = getattr(getattr(e, "response", None), "text", "") or str(e)
                     errors.append(f"{s}: {msg[:160]}")
                     log.warning("order for %s (%g) rejected: %s", s, qty, msg[:200])
                     break
         self.order_errors = (errors + self.order_errors)[:20]
+        now = str(pd.Timestamp.now(tz="America/New_York").tz_localize(None))
+        self._save_journal(sent + [{"time": now, "event": "ORDER REJECTED", "detail": e} for e in errors])
         log.info("equity=%.2f trading_live=%s t=%.2f", self.broker.equity(), self.desk.trading_live,
                  self.desk.monitor.t_stat)
 

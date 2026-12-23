@@ -102,7 +102,7 @@ class Desk:
         px = self._slip(raw_px, side) if slip else raw_px
         comm = commission(p.qty, self.cfg.costs)
         t = self.portfolio.close(symbol, px, comm, abs(px - raw_px) * abs(p.qty), row.name, reason)
-        self.risk.on_trade_closed(t.net_pnl)
+        self.risk.on_trade_closed(t.net_pnl, symbol, p.direction)
         self.monitor.record(t.r_multiple, row.name)
         self._log(row.name, symbol, "SHADOW EXIT" if t.shadow else "EXIT", price=round(px, 4), reason=reason,
                   net_pnl=round(t.net_pnl, 2), r=round(t.r_multiple, 2))
@@ -127,7 +127,10 @@ class Desk:
         p.best_price = max(p.best_price, row.high) if d > 0 else min(p.best_price, row.low)
         s = self.cfg.strategy
         if (p.best_price - p.entry_price) * d >= s.breakeven_at_r * p.initial_risk:
-            trail = p.best_price - d * s.trail_atr * row.atr
+            trail_dist = s.trail_atr * row.atr
+            if s.stop_swing:  # a stop sized to the 30-minute swing gets a trail of the same scale
+                trail_dist = max(trail_dist, p.initial_risk * s.trail_atr / s.stop_atr)
+            trail = p.best_price - d * trail_dist
             new_stop = max(p.stop, p.entry_price, trail) if d > 0 else min(p.stop, p.entry_price, trail)
             p.stop = new_stop
 
