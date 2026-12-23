@@ -297,7 +297,7 @@ const Desk = (() => {
             el("td", { class: "r num " + tone(v.h2.return_pct) }, pct(v.h2.return_pct)),
             el("td", { class: "r num" }, String(v.h1.trades + v.h2.trades)),
             el("td", {}, v.key === "baseline" ? el("span", { class: "muted" }, "what the desk uses now")
-              : el("span", { class: VERDICT[v.verdict][1] }, VERDICT[v.verdict][0])))))));
+              : el("span", { class: VERDICT[v.verdict][1] }, VERDICT[v.verdict][0]))))))));
     }));
   }
   async function startLab() {
@@ -314,8 +314,8 @@ const Desk = (() => {
     amountTabs($("lab-amounts"), labAmount, (a) => { labAmount = a; localStorage.setItem("lab-amount", a); renderLab(); });
     // forward tournament
     const f = fwdState;
-    if (f && f.status === "running") {
-      const A = f.amounts[labAmount];
+    if (f && f.status === "running" && f.days) {
+      const A = (f.amounts || {})[labAmount];
       (A ? A.rows : []).forEach((r) => { fwdNames[r.method] = r.name; });
       const pctDone = Math.min(100, Math.round(f.day / f.days * 100));
       fill($("fwd"),
