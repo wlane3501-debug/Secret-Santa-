@@ -561,7 +561,8 @@ def master_score(entries: list[dict]) -> list[dict]:
     for e in entries:
         e["grade"], e["verdict"], e["score"] = grade(e["study"], e["exam"])
         e["score"] = round(e["score"], 2)
-    entries.sort(key=lambda e: e["score"], reverse=True)
+    order = {"A": 0, "B": 1, "C": 2, "–": 3, "D": 4, "F": 5}
+    entries.sort(key=lambda e: (order[e["grade"]], -e["score"]))
     for i, e in enumerate(entries):
         e["rank"] = i + 1
     return entries
@@ -598,7 +599,7 @@ def load_markets(days: int = 120) -> dict[str, dict]:
     return out
 
 
-def run_academy(data: dict[str, dict] | None = None, generations: int = 8, seed: int | None = None) -> dict:
+def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed: int | None = None) -> dict:
     t0 = time.time()
     seed = seed if seed is not None else int(time.time()) % 100000
     report = {"status": "running", "started": datetime.now().isoformat(timespec="seconds"), "step": "loading prices",
