@@ -26,7 +26,7 @@ class Result:
 def run_backtest(data: dict[str, pd.DataFrame], cfg: TraderConfig | None = None, desk: Desk | None = None) -> Result:
     cfg = cfg or TraderConfig()
     desk = desk or Desk(cfg)
-    feats = {s: compute_features(df, cfg.strategy.opening_range_bars) for s, df in data.items()}
+    feats = {s: compute_features(df, cfg.strategy.opening_range_bars, crypto=cfg.crypto) for s, df in data.items()}
     timeline = sorted(set().union(*(f.index for f in feats.values())))
     rows = {s: f.to_dict("index") for s, f in feats.items()}
     for ts in timeline:

@@ -40,11 +40,12 @@ DATA_URL = "https://data.alpaca.markets"
 
 
 class AlpacaBroker:
-    def __init__(self, live: bool = False, feed: str = "iex"):
+    def __init__(self, live: bool = False, feed: str = "iex", crypto: bool = False):
         if live and os.environ.get("AI_TRADER_ALLOW_LIVE") != "yes":
             raise RuntimeError("Live trading requires AI_TRADER_ALLOW_LIVE=yes in the environment.")
         self.base = LIVE_URL if live else PAPER_URL
         self.feed = feed
+        self.crypto = crypto  # crypto pairs like BTC/USD: 24/7, UTC bars, good-till-cancelled orders
         key, secret = os.environ.get("APCA_API_KEY_ID"), os.environ.get("APCA_API_SECRET_KEY")
         if not key or not secret:
             raise RuntimeError("Set APCA_API_KEY_ID and APCA_API_SECRET_KEY.")
@@ -60,10 +61,18 @@ class AlpacaBroker:
         return float(self._get(f"{self.base}/v2/account")["equity"])
 
     def market_open(self) -> bool:
+        if self.crypto:
+            return True  # crypto trades around the clock
         return bool(self._get(f"{self.base}/v2/clock")["is_open"])
 
     def positions(self) -> dict[str, float]:
-        return {p["symbol"]: float(p["qty"]) for p in self._get(f"{self.base}/v2/positions")}
+        out = {}
+        for p in self._get(f"{self.base}/v2/positions"):
+            sym = p["symbol"]
+            if p.get("asset_class") == "crypto" and "/" not in sym and sym.endswith("USD"):
+                sym = sym[:-3] + "/USD"  # the account lists BTCUSD; orders and data use BTC/USD
+            out[sym] = float(p["qty"])
+        return out
 
     def fills(self, after: datetime) -> list[dict]:
         """The account's order fills since `after`, oldest first: [{symbol, qty (+buy/-sell), price, time}]."""
@@ -75,7 +84,10 @@ class AlpacaBroker:
             page = self._get(f"{self.base}/v2/account/activities/FILL", **params)
             for a in page:
                 q = float(a["qty"])
-                out.append({"symbol": a["symbol"], "qty": q if a["side"] == "buy" else -q,
+                sym = a["symbol"]
+                if self.crypto and "/" not in sym and sym.endswith("USD"):
+                    sym = sym[:-3] + "/USD"
+                out.append({"symbol": sym, "qty": q if a["side"] == "buy" else -q,
                             "price": float(a["price"]), "time": a["transaction_time"]})
             if len(page) < 100:
                 break
@@ -85,8 +97,9 @@ class AlpacaBroker:
     def market_order(self, symbol: str, qty: float) -> None:
         if qty == 0:
             return
-        body = {"symbol": symbol, "qty": str(abs(qty)), "side": "buy" if qty > 0 else "sell",
-                "type": "market", "time_in_force": "day"}
+        body = {"symbol": symbol, "qty": f"{abs(qty):.9f}".rstrip("0").rstrip(".") if self.crypto else str(abs(qty)),
+                "side": "buy" if qty > 0 else "sell", "type": "market",
+                "time_in_force": "gtc" if self.crypto else "day"}  # crypto takes gtc/ioc, not day
         r = self.s.post(f"{self.base}/v2/orders", json=body, timeout=20)
         r.raise_for_status()
         log.info("order sent: %s", body)
@@ -95,8 +108,11 @@ class AlpacaBroker:
 
     def bars(self, symbols: list[str], days: int = 7, end: datetime | None = None,
              start: datetime | None = None) -> dict[str, pd.DataFrame]:
-        """5-minute regular-session bars from `start` (default: `days` calendar days before `end`) to `end`."""
+        """5-minute regular-session bars from `start` (default: `days` calendar days before `end`) to `end`.
+        Crypto: every bar of the day, indexed in UTC."""
         end = end or datetime.now(timezone.utc)
+        if self.crypto:
+            return self._crypto_bars(symbols, start or (end - timedelta(days=days)), end)
         start_s = (start or (end - timedelta(days=days))).isoformat()
         out: dict[str, list] = {s: [] for s in symbols}
         for i in range(0, len(symbols), self.CHUNK):
@@ -125,6 +141,30 @@ class AlpacaBroker:
             frames[sym] = df
         return frames
 
+    def _crypto_bars(self, symbols: list[str], start: datetime, end: datetime) -> dict[str, pd.DataFrame]:
+        out: dict[str, list] = {s: [] for s in symbols}
+        token = None
+        while True:
+            params = {"symbols": ",".join(symbols), "timeframe": "5Min", "start": start.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                      "end": end.strftime("%Y-%m-%dT%H:%M:%SZ"), "limit": 10000}
+            if token:
+                params["page_token"] = token
+            data = self._get(f"{DATA_URL}/v1beta3/crypto/us/bars", **params)
+            for sym, rows in (data.get("bars") or {}).items():
+                out.setdefault(sym, []).extend(rows)
+            token = data.get("next_page_token")
+            if not token:
+                break
+        frames = {}
+        for sym, rows in out.items():
+            if not rows:
+                continue
+            df = pd.DataFrame(rows).rename(columns={"o": "open", "h": "high", "l": "low", "c": "close", "v": "volume"})
+            df.index = pd.to_datetime(df["t"], utc=True).dt.tz_localize(None)
+            df = df[~df.index.duplicated(keep="last")].sort_index()
+            frames[sym] = df[["open", "high", "low", "close", "volume"]].astype(float)
+        return frames
+
 
 def target_positions(desk: Desk) -> dict[str, int]:
     """What the desk wants the broker account to hold right now (live book only)."""
@@ -147,7 +187,8 @@ class LiveSession:
                  broker: AlpacaBroker | None = None, journal_dir: Path | None = None):
         self.symbols = list(dict.fromkeys(s.strip().upper() for s in symbols if s.strip()))
         self.cfg = cfg or TraderConfig()
-        self.broker = broker or AlpacaBroker(live=live)
+        self.broker = broker or AlpacaBroker(live=live, crypto=self.cfg.crypto)
+        self.tz = "UTC" if self.cfg.crypto else "America/New_York"  # the desk's clock
         self.cfg.risk.starting_equity = self.broker.equity()
         self.desk = Desk(self.cfg)
         self.last_seen: dict[str, pd.Timestamp] = {}
@@ -186,7 +227,8 @@ class LiveSession:
             log.warning("%s is already held in the account (%g shares) - the desk will not trade it", s, q)
         for s, df in self.broker.bars(self.symbols, days=days).items():
             self.history[s] = df
-            done = compute_features(df, cfg.strategy.opening_range_bars, open_session=True).iloc[:-1]  # newest may be forming
+            done = compute_features(df, cfg.strategy.opening_range_bars, open_session=True,
+                                    crypto=cfg.crypto).iloc[:-1]  # newest may be forming
             for _, row in done.iterrows():
                 desk.on_bar(s, row)
             if len(done):
@@ -207,7 +249,7 @@ class LiveSession:
         if len(seen) < len(self.symbols) or not seen:
             fresh = self.broker.bars(self.symbols, days=5)
         else:
-            since = (min(seen) - pd.Timedelta(minutes=30)).tz_localize("America/New_York").tz_convert("UTC")
+            since = (min(seen) - pd.Timedelta(minutes=30)).tz_localize(self.tz).tz_convert("UTC")
             fresh = self.broker.bars(self.symbols, start=since.to_pydatetime())
         for s, df in fresh.items():
             h = pd.concat([self.history.get(s, df.iloc[:0]), df])
@@ -221,10 +263,10 @@ class LiveSession:
         self.market_open = self.broker.market_open()
         if not self.market_open:
             return False
-        now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+        now = pd.Timestamp.now(tz=self.tz).tz_localize(None)
         progressed = False
         for s, df in self._fresh_bars().items():
-            f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True)
+            f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True, crypto=self.cfg.crypto)
             closed = f[f.index + pd.Timedelta(minutes=5) <= now]
             for ts, row in closed[closed.index > self.last_seen.get(s, pd.Timestamp.min)].iterrows():
                 self.desk.on_bar(s, row)
@@ -246,6 +288,10 @@ class LiveSession:
                 continue
             w, h = want.get(s, 0), have.get(s, 0)
             if w == h:
+                continue
+            # Crypto fees come out of the coins bought, so the account holds slightly less than
+            # ordered. Treat that as filled rather than buying the gap again and again.
+            if self.cfg.crypto and w and h and (w > 0) == (h > 0) and abs(w - h) <= 0.01 * abs(w):
                 continue
             legs = [-h, w] if h and w and (h > 0) != (w > 0) else [w - h]
             for qty in legs:

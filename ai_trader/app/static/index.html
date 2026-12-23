@@ -114,6 +114,9 @@
     <section id="tab-lab" class="tab" hidden aria-labelledby="nav-lab">
       <h1>Proving Ground</h1>
       <p class="lead muted">Every method the team knows gets its own account at each amount, and they compete over 90 days. Pick an amount to see how its contest is going.</p>
+      <div class="card"><div class="card-head"><h2>Overnight testing on real prices</h2><span class="muted small" id="night-when"></span></div>
+        <p class="muted small">Every night and weekend the PC replays the last few months of real 5-minute prices and tries one change at a time against the current settings, on the older half and the newer half separately. A change only counts as <b>better</b> when it wins in both halves; winning in one is usually luck. Nothing changes on the desks by itself: ask to adopt a winner.</p>
+        <div id="night"></div></div>
       <div class="seg-row" id="lab-amounts" role="group" aria-label="Starting amount"></div>
       <div class="card"><h2>Live: the next 90 days</h2><div id="fwd"></div>
         <p class="muted small note">Paper accounts only. In the demo this runs on the simulated market, fast-forwarded. With Alpaca keys (the <code>--alpaca</code> mode) it trades the real market day by day for 90 days, saves its progress and catches up on days the app was closed.</p></div>

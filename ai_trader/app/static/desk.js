@@ -261,6 +261,44 @@ const Desk = (() => {
       [labState, fwdState] = await Promise.all([api("/api/lab"), api("/api/forward")]);
       renderLab();
     } catch (e) { console.error("lab:", e); }
+    try { renderNight(await api("/api/nightly")); } catch (e) { console.error("nightly:", e); }
+  }
+
+  // Overnight testing report (written by `python -m ai_trader lab`, run by Task Scheduler).
+  const VERDICT = { better: ["Better", "up"], worse: ["Worse", "down"], mixed: ["Mixed", "muted"] };
+  function renderNight(n) {
+    const when = n.finished || n.started;
+    $("night-when").textContent = n.status === "running" ? "running now…" : when ? "last run " + when.replace("T", " ") : "";
+    if (!n || n.status === "never") {
+      return fill($("night"), el("p", { class: "muted small" }, "No overnight run yet. The first one starts tonight."));
+    }
+    fill($("night"), Object.entries(n.markets || {}).map(([market, m]) => {
+      const head = el("h3", { class: "night-h" }, market === "crypto" ? "Crypto (24/7 desk)" : "Stocks (main desk)");
+      if (m.status === "error") return el("div", {}, head, el("p", { class: "error small" }, m.error));
+      if (m.status !== "done") return el("div", {}, head, el("p", { class: "muted small" },
+        m.status === "testing" ? `Testing: ${m.done || 0} of ${m.total || "…"} done` : "Loading prices…"));
+      const base = m.variants.find((v) => v.key === "baseline");
+      const best = (m.best || []).map((k) => m.variants.find((v) => v.key === k));
+      const summary = best.length
+        ? el("p", { class: "night-sum" }, "✅ ", el("b", {}, best[0].desc), ` beat the current settings in both halves (${pct(best[0].gain_h1)} and ${pct(best[0].gain_h2)} points).`,
+            best.length > 1 ? ` ${best.length - 1} more change${best.length > 2 ? "s" : ""} also did.` : "")
+        : el("p", { class: "night-sum muted" }, "No change beat the current settings in both halves. The current settings stay.");
+      const rows = m.variants.filter((v) => !v.error).slice().sort((a, b) => (a.key === "baseline" ? -1 : b.key === "baseline" ? 1 :
+        Math.min(b.gain_h1 ?? -1e9, b.gain_h2 ?? -1e9) - Math.min(a.gain_h1 ?? -1e9, a.gain_h2 ?? -1e9)));
+      return el("div", {}, head,
+        el("p", { class: "muted small" }, `${m.symbols} ${market === "crypto" ? "pairs" : "stocks"} · ${m.from} to ${m.to} (halves split ${m.mid})${m.stopped_early ? " · stopped early: time limit" : ""}`),
+        summary,
+        el("div", { class: "table-wrap" }, el("table", { class: "grid-table night-table" },
+          el("thead", {}, el("tr", {}, el("th", {}, "Change"), el("th", { class: "r" }, "Older half"), el("th", { class: "r" }, "Newer half"),
+            el("th", { class: "r" }, "Trades"), el("th", {}, "Verdict"))),
+          el("tbody", {}, rows.map((v) => el("tr", { class: v.key === "baseline" ? "night-base" : "" },
+            el("td", {}, v.desc),
+            el("td", { class: "r num " + tone(v.h1.return_pct) }, pct(v.h1.return_pct)),
+            el("td", { class: "r num " + tone(v.h2.return_pct) }, pct(v.h2.return_pct)),
+            el("td", { class: "r num" }, String(v.h1.trades + v.h2.trades)),
+            el("td", {}, v.key === "baseline" ? el("span", { class: "muted" }, "what the desk uses now")
+              : el("span", { class: VERDICT[v.verdict][1] }, VERDICT[v.verdict][0])))))));
+    }));
   }
   async function startLab() {
     try { labState = await api("/api/lab", { method: "POST", body: "{}" }); renderLab(); } catch (e) { alert(e.message); }

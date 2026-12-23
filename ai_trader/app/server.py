@@ -94,6 +94,10 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         except Exception as e:  # broker hiccup: say so instead of failing the page
             return JSONResponse({"error": f"could not load performance: {e}"}, status_code=502)
 
+    async def nightly(request: Request):
+        from ..nightly import latest
+        return JSONResponse(clean(latest()))
+
     async def lab(request: Request):
         if request.method == "POST":
             try:
@@ -141,6 +145,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/backtest", guard(backtest), methods=["GET", "POST"]),
         Route("/api/bars", guard(bars)),
         Route("/api/performance", guard(performance)),
+        Route("/api/nightly", guard(nightly)),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),
         Route("/api/intel", guard(intel), methods=["GET", "POST"]),

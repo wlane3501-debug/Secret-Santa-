@@ -678,3 +678,9 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
   .perf-list li { grid-template-columns: 18px 56px 1fr 84px; }
   .perf-curve.chart.c3d, .perf-curve { height: 210px; }
 }
+
+/* ---- Overnight testing card ---- */
+.night-h { margin: 14px 0 4px; font-size: 16px; }
+.night-sum { margin: 6px 0 10px; }
+.night-table td:first-child { min-width: 220px; }
+.night-base td { font-weight: 700; background: color-mix(in srgb, var(--series-1) 8%, transparent); }

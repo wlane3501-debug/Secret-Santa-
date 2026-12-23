@@ -140,3 +140,29 @@ class TraderConfig:
     # Zero-cost mode: refuse to run anything that can bill you (the Claude reviewer).
     zero_cost: bool = True
     bars_per_day: int = 78  # 5-minute bars in a 6.5h US session
+    # Crypto trades around the clock. The desk still works in "days": a UTC day (7 PM to 7 PM
+    # Eastern in winter), 288 five-minute bars, flat at the end of each one.
+    crypto: bool = False
+
+
+def crypto_config() -> TraderConfig:
+    """Settings for the 24/7 crypto paper desk on Alpaca.
+
+    * Long only: Alpaca doesn't allow short-selling crypto.
+    * Fractional coins, and a $1 minimum order.
+    * Fees: Alpaca charges about 0.25% of the trade on market (taker) orders, plus a spread of
+      roughly 0.05%, so 0.30% is booked on every fill, each side. That is 10x a stock trade, and
+      the cost hurdle (target must pay 3x the round trip) keeps the desk out of small moves.
+    * Smaller exposure, because it shares the paper account with the stock desk.
+    * The first trade of each UTC day waits an hour (bar 11), like the stock desk; no new
+      trades in the day's last hour; flat at 00:00 UTC.
+    """
+    cfg = TraderConfig(crypto=True, bars_per_day=288)
+    cfg.costs = CostConfig(commission_per_share=0.0, min_commission=0.0, slippage_bps=30.0)
+    cfg.risk.allow_short = False
+    cfg.risk.fractional = True
+    cfg.risk.max_open_positions = 3
+    cfg.risk.max_position_pct = 0.10
+    cfg.risk.max_gross_exposure = 0.30
+    cfg.research.enabled = False  # keep the free Gemini quota for the stock desk
+    return cfg

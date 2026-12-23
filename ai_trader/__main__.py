@@ -8,6 +8,8 @@
     python -m ai_trader app                            # phone app, simulated demo desk
     python -m ai_trader app --host 0.0.0.0             # reachable from your phone on Wi-Fi
     python -m ai_trader app --alpaca --symbols AAPL,MSFT
+    python -m ai_trader app --alpaca --crypto --port 8001   # 24/7 crypto paper desk
+    python -m ai_trader lab                            # overnight testing on months of real prices
 """
 
 from __future__ import annotations
@@ -19,8 +21,12 @@ import os
 from pathlib import Path
 
 from .backtest import run_backtest, walk_forward
-from .config import TraderConfig
+from .config import TraderConfig, crypto_config
 from .data import load_csv, synthetic_market
+
+
+# Liquid pairs Alpaca trades around the clock. Any pair Alpaca doesn't offer is simply skipped.
+CRYPTO_DEFAULT = ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "LTC/USD", "LINK/USD", "AVAX/USD"]
 
 
 def _data(args) -> dict:
@@ -35,7 +41,7 @@ def _data(args) -> dict:
 
 
 def _cfg(args) -> TraderConfig:
-    cfg = TraderConfig()
+    cfg = crypto_config() if getattr(args, "crypto", False) else TraderConfig()
     cfg.risk.starting_equity = args.equity
     if args.no_monitor:
         cfg.monitor.enabled = False
@@ -46,6 +52,8 @@ def _cfg(args) -> TraderConfig:
         cfg.llm.budget_usd = args.llm_budget
     if getattr(args, "max_positions", None):
         cfg.risk.max_open_positions = args.max_positions
+    if getattr(args, "start_trading", None) and cfg.crypto:
+        raise SystemExit("--start-trading is for stocks; the crypto desk trades around the clock")
     if getattr(args, "start_trading", None):
         hh, mm = (int(x) for x in args.start_trading.split(":"))
         minutes = (hh * 60 + mm) - (9 * 60 + 30)
@@ -96,7 +104,17 @@ def main(argv=None) -> None:
     ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
     ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
 
+    lab = sub.add_parser("lab", help="test strategy changes on months of real prices (run overnight/weekends)")
+    lab.add_argument("--symbols-file", help="stock watchlist (default: watchlist.txt next to the desk)")
+    lab.add_argument("--crypto-symbols", default=",".join(CRYPTO_DEFAULT))
+    lab.add_argument("--days", type=int, default=120, help="calendar days of history to test on")
+    lab.add_argument("--only", choices=["stocks", "crypto"], help="test just one market")
+    lab.add_argument("--max-minutes", type=float, default=360, help="stop starting new tests after this long")
+    lab.add_argument("-v", "--verbose", action="store_true")
+
     for p in (pp, ap_):
+        p.add_argument("--crypto", action="store_true",
+                       help="trade crypto pairs (BTC/USD, ...) around the clock instead of stocks")
         p.add_argument("--symbols-file", help="watchlist file: any number of symbols, one or more per line")
         p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 4)")
         p.add_argument("--start-trading", metavar="HH:MM",
@@ -112,6 +130,13 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(asctime)s %(message)s")
+    if args.cmd == "lab":
+        from .nightly import run_lab
+
+        stocks = parse_symbols("", args.symbols_file) if args.symbols_file else None
+        run_lab(stocks=stocks, crypto=parse_symbols(args.crypto_symbols), days=args.days, only=args.only,
+                max_minutes=args.max_minutes)
+        return
     cfg = _cfg(args)
 
     if args.cmd == "app":
@@ -119,7 +144,7 @@ def main(argv=None) -> None:
         from .app.server import serve
 
         if args.alpaca:
-            syms = parse_symbols(args.symbols, args.symbols_file) or ["AAPL", "MSFT", "NVDA"]
+            syms = parse_symbols(args.symbols, args.symbols_file) or (CRYPTO_DEFAULT if cfg.crypto else ["AAPL", "MSFT", "NVDA"])
             runner = DeskRunner("alpaca", syms, cfg, live=args.live)
         else:
             runner = DeskRunner("demo", cfg=cfg, speed=args.speed, trend_strength=args.trend_strength)
@@ -129,7 +154,7 @@ def main(argv=None) -> None:
     if args.cmd == "paper":
         from .live import run_live
 
-        syms = parse_symbols(args.symbols, args.symbols_file)
+        syms = parse_symbols(args.symbols, args.symbols_file) or (CRYPTO_DEFAULT if cfg.crypto else [])
         if not syms:
             ap.error("paper needs --symbols or --symbols-file")
         run_live(syms, cfg, live=args.live)

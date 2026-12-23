@@ -138,6 +138,8 @@ function render(st) {
   const chip = $("account-chip");
   chip.className = "chip " + (st.account === "live" ? "live" : "paper");
   chip.textContent = st.account === "demo" ? "Demo · simulated" : st.account === "live" ? "Live account" : "Paper account";
+  if (st.crypto) chip.textContent = (st.account === "live" ? "Crypto · live" : "Crypto paper") + " · UTC times";
+  document.title = st.crypto ? "AI Desk · Crypto" : "AI Desk";
   $("clock").textContent = when(st.clock, true);
   const n = st.positions.length;
   $("pos-badge").hidden = n === 0;

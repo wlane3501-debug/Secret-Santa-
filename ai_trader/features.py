@@ -41,19 +41,27 @@ def _adx(df: pd.DataFrame, n: int = 14) -> pd.Series:
 SESSION_OPEN = pd.Timedelta(hours=9, minutes=30)
 BAR = pd.Timedelta(minutes=5)
 BARS_PER_DAY = 78  # 5-minute bars in a regular 9:30-16:00 US session
+CRYPTO_BARS_PER_DAY = 288  # crypto: a whole UTC day of 5-minute bars
 
 
-def compute_features(df: pd.DataFrame, opening_range_bars: int = 6, open_session: bool = False) -> pd.DataFrame:
+def compute_features(df: pd.DataFrame, opening_range_bars: int = 6, open_session: bool = False,
+                     crypto: bool = False) -> pd.DataFrame:
     """Per-bar features. `open_session=True` (live trading) means the newest session may
     still be in progress: its position in the day and its length come from the clock and
     the regular schedule, not from how many bars have arrived so far. Live, the 15:50 bar
-    counts as the day's last, so the flat-by-close exit goes out while the market is open."""
+    counts as the day's last, so the flat-by-close exit goes out while the market is open.
+    `crypto=True`: the index is UTC and each day runs 00:00-24:00 with 288 bars; the market
+    never closes, so the 23:55 bar is the last one and its exit goes out at midnight."""
     f = df.copy()
     session = f.index.normalize()
     f["session"] = session
     f["bar_of_day"] = f.groupby(session).cumcount()
     f["bars_in_day"] = f.groupby(session)["close"].transform("size")  # known schedule, not price data
-    if open_session and len(f):
+    if crypto and len(f):
+        # The schedule is the clock: a bar's place in the day doesn't depend on gaps in trading.
+        f["bar_of_day"] = ((f.index - session) // BAR).astype(int)
+        f["bars_in_day"] = CRYPTO_BARS_PER_DAY
+    elif open_session and len(f):
         today = session == session[-1]
         by_clock = ((f.index[today] - session[today] - SESSION_OPEN) // BAR).astype(int)
         f.loc[today, "bar_of_day"] = np.maximum(by_clock, 0)

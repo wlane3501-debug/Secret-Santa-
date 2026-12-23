@@ -190,8 +190,10 @@ class DeskRunner:
             return clean(dict(self.intel))
 
     def _phase(self) -> dict:
-        """Where the trading day is, by the desk's clock (Eastern)."""
+        """Where the trading day is, by the desk's clock (Eastern; crypto: UTC days)."""
         sc = self.desk.cfg.strategy
+        if self.desk.cfg.crypto:
+            return self._crypto_phase()
         first = 9 * 60 + 30 + 5 * (sc.no_entry_first_bars + 1)
         live_day = self.desk.cfg.bars_per_day - (1 if self.mode == "alpaca" else 0)  # live acts on 15:50 last
         last = 9 * 60 + 30 + 5 * (live_day - sc.no_entry_last_bars)
@@ -206,6 +208,23 @@ class DeskRunner:
         else:
             name, text = "closing", "Managing open trades only. All flat by the close"
         return {"name": name, "text": text, "first": hm(first), "last": hm(last)}
+
+    def _crypto_phase(self) -> dict:
+        sc, bpd = self.desk.cfg.strategy, self.desk.cfg.bars_per_day
+        now = pd.Timestamp.now(tz="UTC")
+        bar = (now.hour * 60 + now.minute) // 5
+
+        def et(b: int) -> str:
+            t = (now.normalize() + pd.Timedelta(minutes=5 * b)).tz_convert("America/New_York")
+            return f"{t:%I:%M %p}".lstrip("0")
+        first, last = et(sc.no_entry_first_bars + 1), et(bpd - sc.no_entry_last_bars)
+        if bar <= sc.no_entry_first_bars:
+            name, text = "learning", f"New crypto day: watching and learning until {first} ET"
+        elif bar < bpd - sc.no_entry_last_bars:
+            name, text = "trading", f"Crypto trading 24/7. Today's window is open until {last} ET"
+        else:
+            name, text = "closing", "Managing open trades only. All flat when the UTC day ends"
+        return {"name": name, "text": text, "first": first, "last": last}
 
     def forward_state(self) -> dict:
         if self.forward is None:
@@ -236,8 +255,8 @@ class DeskRunner:
             fills = [f for f in self.session.broker.fills(after) if f["symbol"] in mine]  # not the other bot's
             closes = closes_from_fills(fills)
             for c in closes:
-                c["time"] = c["time"].tz_convert("America/New_York").tz_localize(None)
-            now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+                c["time"] = c["time"].tz_convert(self.session.tz).tz_localize(None)
+            now = pd.Timestamp.now(tz=self.session.tz).tz_localize(None)
             source = "Alpaca paper account fills" if self.account == "paper" else "Alpaca account fills"
         else:
             with self.lock:
@@ -288,7 +307,7 @@ class DeskRunner:
             try:
                 with self.lock:
                     if self.session.step():
-                        self.clock = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+                        self.clock = pd.Timestamp.now(tz=self.session.tz).tz_localize(None)
                 self.error = None
             except Exception as e:  # network blips shouldn't kill the desk
                 log.warning("step failed: %s", e)
@@ -451,7 +470,7 @@ class DeskRunner:
                               "spark": [_num(b[4], 2) for b in list(bl)[-60:]]})
             return {
                 "watchlist": watch,
-                "mode": self.mode, "account": self.account, "clock": str(self.clock) if self.clock is not None else None,
+                "mode": self.mode, "account": self.account, "crypto": self.desk.cfg.crypto, "clock": str(self.clock) if self.clock is not None else None,
                 "error": self.error,
                 "status": {
                     "capital": "live" if d.trading_live else "paper",
