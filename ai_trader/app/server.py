@@ -94,6 +94,27 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         except Exception as e:  # broker hiccup: say so instead of failing the page
             return JSONResponse({"error": f"could not load performance: {e}"}, status_code=502)
 
+    async def peer(request: Request):
+        p = runner.peer
+        if request.method == "POST":
+            try:
+                return JSONResponse(p.start())
+            except (RuntimeError, OSError) as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        return JSONResponse(p.state())
+
+    async def academy(request: Request):
+        from ..academy import latest
+        if request.method == "POST":
+            try:
+                runner.academy.start()
+            except (RuntimeError, OSError) as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        rep = latest()
+        if rep.get("status") == "running" and not runner.academy.running():
+            rep["status"] = "stopped"  # the run ended without finishing (closed or crashed)
+        return JSONResponse(clean(rep))
+
     async def nightly(request: Request):
         from ..nightly import latest
         return JSONResponse(clean(latest()))
@@ -146,6 +167,8 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/bars", guard(bars)),
         Route("/api/performance", guard(performance)),
         Route("/api/nightly", guard(nightly)),
+        Route("/api/peer", guard(peer), methods=["GET", "POST"]),
+        Route("/api/academy", guard(academy), methods=["GET", "POST"]),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),
         Route("/api/intel", guard(intel), methods=["GET", "POST"]),

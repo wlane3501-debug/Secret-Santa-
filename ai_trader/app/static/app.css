@@ -684,3 +684,65 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .night-sum { margin: 6px 0 10px; }
 .night-table td:first-child { min-width: 220px; }
 .night-base td { font-weight: 700; background: color-mix(in srgb, var(--series-1) 8%, transparent); }
+
+/* ---- Stocks | Crypto switch ---- */
+.mkt-switch { display: inline-flex; margin-left: auto; margin-right: 12px; padding: 3px; gap: 2px; border-radius: 999px;
+  background: var(--glass, var(--surface-2)); border: 1px solid var(--border); box-shadow: inset 0 1px 0 var(--edge, transparent); }
+.mkt-switch[hidden] { display: none; }
+.mkt-switch button { border: 0; background: none; color: var(--text-secondary); font: inherit; font-size: 13px; font-weight: 700;
+  padding: 6px 14px; border-radius: 999px; cursor: pointer; transition: background .2s, color .2s; }
+.mkt-switch button.on { background: var(--series-1); color: #fff; box-shadow: 0 4px 14px var(--accent-glow, transparent); }
+.mkt-switch button.off { opacity: .6; }
+.mkt-switch button:not(.on):hover { color: var(--text-primary); }
+.mkt-switch button:focus-visible { outline: 2px solid var(--series-1); outline-offset: 2px; }
+@media (max-width: 600px) { .mkt-switch { margin-right: 6px; } .mkt-switch button { padding: 5px 9px; font-size: 12px; } }
+
+/* ---- Academy ---- */
+.ac-live { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; }
+.dot.live { width: 9px; height: 9px; border-radius: 50%; background: var(--candle-up); box-shadow: 0 0 0 4px color-mix(in srgb, var(--candle-up) 25%, transparent); animation: ac-pulse 1.6s infinite; display: inline-block; }
+@keyframes ac-pulse { 50% { box-shadow: 0 0 0 8px transparent; } }
+@media (prefers-reduced-motion: reduce) { .dot.live { animation: none; } }
+.ac-none { margin: 0; }
+.ac-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-bottom: 10px; }
+.ac-pick { padding: 12px; border-radius: 14px; border: 1px solid var(--border); background: var(--glass, var(--surface-2)); display: grid; gap: 4px; }
+.ac-pick.a { border-color: color-mix(in srgb, var(--candle-up) 60%, var(--border)); box-shadow: 0 0 24px color-mix(in srgb, var(--candle-up) 18%, transparent); }
+.ac-pick-head { display: flex; align-items: center; gap: 8px; }
+.ac-grade { display: inline-grid; place-items: center; min-width: 24px; height: 24px; border-radius: 7px; font-weight: 800; font-size: 13px;
+  background: color-mix(in srgb, var(--text-secondary) 18%, transparent); }
+.g-A { background: var(--candle-up); color: #fff; } .g-B { background: color-mix(in srgb, var(--candle-up) 45%, transparent); }
+.g-D, .g-F { background: color-mix(in srgb, var(--candle-down) 55%, transparent); color: #fff; }
+.ac-what { max-width: 420px; }
+.ac-h2 { margin: 22px 0 4px; }
+.ac-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; margin-top: 10px; }
+.ac-class { display: grid; gap: 8px; align-content: start; }
+.ac-class-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.ac-class-head h3 { margin: 0; font-size: 16px; }
+.ac-class p { margin: 0; }
+/* the little 3D room */
+.ac-room { position: relative; height: 150px; perspective: 520px; perspective-origin: 50% 0%; overflow: hidden; border-radius: 12px;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--series-1) 10%, transparent), transparent 55%); }
+.ac-board { position: absolute; left: 22%; right: 22%; top: 8px; height: 22px; border-radius: 4px;
+  background: linear-gradient(180deg, #1d3b32, #14291f); border: 2px solid #6b5537; box-shadow: 0 4px 10px rgba(0,0,0,.35); }
+.ac-floor { position: absolute; left: 4%; right: 4%; bottom: -8px; height: 120px; transform: rotateX(52deg); transform-origin: bottom;
+  display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px 10px; align-content: end; padding: 8px;
+  background: repeating-linear-gradient(90deg, color-mix(in srgb, var(--text-secondary) 10%, transparent) 0 1px, transparent 1px 40px),
+              repeating-linear-gradient(0deg, color-mix(in srgb, var(--text-secondary) 10%, transparent) 0 1px, transparent 1px 30px); }
+.ac-desk { position: relative; height: 26px; transform-style: preserve-3d; cursor: default; }
+.ac-desk i { position: absolute; left: 10%; right: 10%; bottom: 0; height: var(--h); transform: rotateX(-52deg); transform-origin: bottom;
+  border-radius: 4px 4px 2px 2px; background: linear-gradient(90deg, rgba(0,0,0,.25) 0 25%, transparent 25%), var(--desk); 
+  box-shadow: 0 0 12px color-mix(in srgb, var(--desk) 45%, transparent); }
+.ac-desk span { position: absolute; left: 50%; bottom: -14px; transform: translateX(-50%) rotateX(-52deg); font-size: 9px; font-weight: 700;
+  white-space: nowrap; color: var(--text-secondary); }
+.ac-desk.good { --desk: var(--candle-up); } .ac-desk.ok { --desk: #e0a42b; } .ac-desk.bad { --desk: var(--candle-down); }
+.ac-desk.few { --desk: color-mix(in srgb, var(--text-secondary) 60%, transparent); }
+.ac-best { padding: 10px; border-radius: 10px; background: color-mix(in srgb, var(--series-1) 7%, transparent); display: grid; gap: 3px; }
+.ac-learn { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ac-curve { width: 160px; height: 34px; } .ac-curve polyline { fill: none; stroke: var(--series-1); stroke-width: 2; }
+.ac-students { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.link-btn { background: none; border: 0; padding: 6px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--series-1); cursor: pointer; }
+@media (max-width: 600px) { .ac-grid { grid-template-columns: 1fr; } }
+#ac-board td { vertical-align: top; }
+#ac-board .ac-what { white-space: normal; max-width: 380px; min-width: 220px; }
+#ac-board td:last-child { white-space: normal; min-width: 150px; }
+#ac-board td:nth-child(3) { white-space: normal; min-width: 110px; }
+@media (max-width: 600px) { .brand span { display: none; } }

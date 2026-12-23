@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ai-desk-token";
 let token = localStorage.getItem(TOKEN_KEY);
 let state = null;
-const TABS = ["home", "desk", "lab", "consumer", "housing", "agents", "activity", "backtest"];
+const TABS = ["home", "desk", "lab", "academy", "consumer", "housing", "agents", "activity", "backtest"];
 let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "home";
 let pollTimer = null;
 let chartBusy = false; // finger on the chart: don't redraw under it
@@ -73,6 +73,8 @@ async function api(path, opts = {}) {
 // ---------- login ----------
 function takeTokenFromUrl() {
   const m = location.hash.match(/token=([^&]+)/);
+  const t = location.hash.match(/tab=([a-z]+)/);  // arriving from the other desk: open the same tab
+  if (t && TABS.includes(t[1])) { tab = t[1]; sessionStorage.setItem("tab", tab); }
   if (m) {
     token = decodeURIComponent(m[1]);
     localStorage.setItem(TOKEN_KEY, token);
@@ -108,6 +110,7 @@ function setTab(name) {
   if (state) render(state);
   if (name === "backtest") pollBacktest();
   if (name === "lab") Desk.pollLab();
+  if (name === "academy") Academy.poll();
   if (name === "consumer" || name === "housing") Desk.pollIntel();
   if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
@@ -681,3 +684,48 @@ async function openPerf() {
   renderPerf();
 }
 document.querySelectorAll(".perf-open").forEach((b) => b.addEventListener("click", openPerf));
+
+
+// ---- Stocks | Crypto switch: the two desks run side by side (ports 8000 and 8001) ----
+const MarketSwitch = (() => {
+  let peer = null, waiting = false;
+  const box = $("mkt-switch");
+  async function check() {
+    try { peer = await api("/api/peer"); } catch { return; }
+    if (!peer.port) { box.hidden = true; return; }
+    box.hidden = false;
+    for (const b of box.querySelectorAll("button")) {
+      const mine = b.dataset.m === peer.market;
+      b.classList.toggle("on", mine);
+      b.setAttribute("aria-pressed", String(mine));
+      b.classList.toggle("off", !mine && !peer.up);
+      b.title = mine ? `You're on the ${peer.market} desk` : peer.up ? `Go to the ${peer.other} desk` : `The ${peer.other} desk isn't running: click to start it`;
+    }
+  }
+  function go() {
+    location.href = `${location.protocol}//${location.hostname}:${peer.port}/#token=${encodeURIComponent(token)}&tab=${tab}`;
+  }
+  async function clicked(m) {
+    if (!peer || m === peer.market || waiting) return;
+    await check();
+    if (peer.up) return go();
+    if (!peer.can_start) { alert(`The ${peer.other} desk isn't running. Start it with its .bat file.`); return; }
+    waiting = true;
+    const b = box.querySelector(`[data-m="${m}"]`);
+    b.textContent = "Starting…";
+    try {
+      await api("/api/peer", { method: "POST", body: "{}" });
+      for (let i = 0; i < 60; i++) {  // the desk needs ~20-60 s to load its history
+        await new Promise((r) => setTimeout(r, 2000));
+        await check();
+        if (peer.up) return go();
+      }
+      alert(`The ${peer.other} desk didn't come up. Check its window for an error.`);
+    } catch (e) { alert(e.message); }
+    finally { waiting = false; b.textContent = m === "crypto" ? "Crypto" : "Stocks"; }
+  }
+  for (const b of box.querySelectorAll("button")) b.addEventListener("click", () => clicked(b.dataset.m));
+  check();
+  setInterval(check, 15000);
+  return { check };
+})();

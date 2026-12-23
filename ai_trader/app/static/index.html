@@ -19,6 +19,7 @@
   <script src="/static/hq3d.js" type="module"></script>
   <script src="/static/chart3d.js" type="module"></script>
   <script src="/static/desk.js" defer></script>
+  <script src="/static/academy.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -26,6 +27,9 @@
     <div class="brand">
       <img src="/static/icons/icon-192.png" alt="" width="28" height="28">
       <span>AI Desk</span>
+    </div>
+    <div class="mkt-switch" id="mkt-switch" role="group" aria-label="Market" hidden>
+      <button type="button" data-m="stocks">Stocks</button><button type="button" data-m="crypto">Crypto</button>
     </div>
     <div class="topbar-right">
       <button class="view-btn" type="button" id="view-btn" aria-pressed="true" title="Show charts in 3D or flat">3D</button>
@@ -134,6 +138,17 @@
         </ul></div>
     </section>
 
+    <section id="tab-academy" class="tab" hidden aria-labelledby="nav-academy">
+      <h1>Academy</h1>
+      <p class="lead muted">Classrooms of AI students test every day-trading method on months of real prices, and invent their own. Students only ever study the older months. The Master Scorer grades every method on the newer months, which no student has seen, and recommends what to use.</p>
+      <div class="card"><div class="card-head"><h2>Session</h2><button class="btn primary" type="button" id="ac-run">Start a class session now</button></div>
+        <div id="ac-status"></div></div>
+      <div class="card"><h2>Master Scorer's picks</h2><div id="ac-picks"></div></div>
+      <div class="card" id="ac-board"></div>
+      <div id="ac-classes"></div>
+      <p class="muted small note">Nothing here changes the desks: adopting a method is your call. Results use a fast, simplified replay of the desk (one trade at a time per stock, fixed stop and target, out by the close, costs included), so a winner is confirmed with the full desk before it goes live.</p>
+    </section>
+
     <section id="tab-consumer" class="tab" hidden aria-labelledby="nav-consumer">
       <div class="page-head"><h1>Consumer Pulse</h1><button class="btn tiny" type="button" data-refresh-intel>Refresh</button></div>
       <p class="lead muted">What people are buying, what they're cutting back on, and what they're paying attention to. Free sources only, refreshed every few hours.</p>
@@ -187,6 +202,7 @@
     <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>HQ</button>
     <button id="nav-desk" data-tab="desk"><span class="ico" aria-hidden="true">▥</span>Desk<span class="badge" id="pos-badge" hidden></span></button>
     <button id="nav-lab" data-tab="lab"><span class="ico" aria-hidden="true">⚗</span>Lab</button>
+    <button id="nav-academy" data-tab="academy"><span class="ico" aria-hidden="true">🎓</span>Academy</button>
     <button id="nav-consumer" data-tab="consumer"><span class="ico" aria-hidden="true">🛒</span>Consumer</button>
     <button id="nav-housing" data-tab="housing"><span class="ico" aria-hidden="true">⌂</span>Housing</button>
     <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>

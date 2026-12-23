@@ -1,0 +1,116 @@
+import numpy as np
+import pandas as pd
+import pytest
+
+from ai_trader import academy as A
+
+
+def random_market(n_sym=4, days=60, seed=0):
+    rng = np.random.default_rng(seed)
+    out = {}
+    for s in range(n_sym):
+        idx = pd.DatetimeIndex([d + pd.Timedelta(minutes=570 + 5 * b) for d in pd.bdate_range("2026-01-05", periods=days)
+                                for b in range(78)])
+        c = 100 * np.exp(np.cumsum(rng.normal(0, 0.002, len(idx))))
+        o = np.r_[c[0], c[:-1]]
+        out[f"R{s}"] = pd.DataFrame({"open": o, "high": np.maximum(o, c) * 1.0007, "low": np.minimum(o, c) * 0.9993,
+                                     "close": c, "volume": rng.integers(100, 1000, len(c)).astype(float)}, index=idx)
+    return out
+
+
+@pytest.fixture
+def tmp_academy(tmp_path, monkeypatch):
+    monkeypatch.setattr(A, "ACADEMY_DIR", tmp_path)
+    return tmp_path
+
+
+def test_every_catalog_method_runs_and_trades_stay_inside_one_day():
+    m = A.Market("stocks", random_market())
+    for key in A.CATALOG:
+        r, d = A.simulate(m, {"signals": [key], **A.DEFAULT_EXIT})
+        assert np.isfinite(r).all()
+    assert m.mid > m.first_day
+
+
+def test_random_trades_on_a_random_market_average_zero_without_costs(monkeypatch):
+    monkeypatch.setitem(A.COST_BPS, "stocks", 0.0)
+    m = A.Market("stocks", random_market(8, 100, 1))
+    rng = np.random.default_rng(2)
+    m.F["rnd"] = rng.choice([-1, 0, 0, 0, 1], m.n)
+    monkeypatch.setitem(A.CATALOG, "rnd", ("random", "", lambda mm, p: mm.F["rnd"].to_numpy().astype(np.int8), "x"))
+    r, _ = A.simulate(m, {"signals": ["rnd"], "stop_atr": 1.5, "rr": 2.0, "hold": 24, "start": 0, "stop_before": 1})
+    assert len(r) > 2000 and abs(r.mean()) < 4 * r.std() / np.sqrt(len(r))   # no built-in bias
+
+
+def test_crypto_students_only_buy():
+    m = A.Market("crypto", {k: v.tz_localize(None) for k, v in random_market(2, 30).items()})
+    s = A.signal_for(m, {"signals": ["ema_cross"], "side": "both"})
+    assert (s >= 0).all()
+
+
+def test_master_scorer_needs_a_real_exam_record():
+    good = {"trades": 120, "t": 2.6, "pf": 1.3, "avg_r": 0.1}
+    assert A.grade({"trades": 100, "t": 1.0}, good)[:2] == ("A", "Use")
+    assert A.grade({"trades": 100, "t": 1.0}, {**good, "trades": 15})[1] == "Too few trades to judge"
+    assert A.grade({"trades": 100, "t": 1.0}, {**good, "t": -2.5})[1] == "Avoid"
+    # brilliant on the study months but merely fine on the exam: ranked below an honest method
+    memorised = A.grade({"trades": 100, "t": 6.0}, {**good, "t": 1.5})[2]
+    honest = A.grade({"trades": 100, "t": 1.4}, {**good, "t": 1.5})[2]
+    assert memorised < honest
+
+
+def test_session_runs_classrooms_and_remembers_students(tmp_academy):
+    data = {"stocks": random_market(4, 60, 3)}
+    rep = A.run_academy(data, generations=2, seed=1)
+    assert rep["status"] == "done"
+    names = [c["key"] for c in rep["classrooms"]]
+    assert names == [k for k, *_ in A.CLASSROOMS if k != "crypto"]          # no crypto data: its class skips
+    assert all(len(c["students"]) == A.STUDENTS_PER_CLASS for c in rep["classrooms"])
+    assert rep["leaderboard"][0]["rank"] == 1 and len(rep["methods"]) == len(A.CATALOG)
+    rep2 = A.run_academy(data, generations=2, seed=2)
+    assert rep2["classrooms"][0]["generation"] == 4                          # kept learning from last time
+    assert A.latest()["status"] == "done"
+
+
+def test_students_never_see_the_exam(tmp_academy, monkeypatch):
+    data = {"stocks": random_market(3, 40, 4)}
+    seen = []
+    real = A.fitness
+    monkeypatch.setattr(A, "fitness", lambda st: seen.append(st) or real(st))
+    m = A.Market("stocks", data["stocks"])
+    state = {}
+    A.run_class(m, "trend", "T", A.CLASSROOMS[0][4], "all", state, 2, 0)
+    exams = [A.evaluate(m, s["recipe"])["exam"] for s in state["trend"]["students"]]
+    assert seen and all(st is not ex for st in seen for ex in exams)
+
+
+def test_peer_switch_endpoint(tmp_path):
+    from starlette.testclient import TestClient
+
+    from ai_trader.app.runner import DeskRunner
+    from ai_trader.app.server import create_app
+
+    r = DeskRunner(mode="demo")
+    c = TestClient(create_app(r, "tok"))
+    h = {"Authorization": "Bearer tok"}
+    assert c.get("/api/peer", headers=h).json()["port"] is None               # demo: nothing to switch to
+    assert c.post("/api/peer", headers=h).status_code == 409
+    r.peer.port = 1   # nothing listens there
+    st = c.get("/api/peer", headers=h).json()
+    assert st == {**st, "market": "stocks", "other": "crypto", "up": False}
+
+
+def test_cli_builds_the_other_desks_command():
+    import argparse
+
+    from ai_trader.__main__ import _peer
+    from ai_trader.config import TraderConfig, crypto_config
+
+    args = argparse.Namespace(peer_port=None, port=8000, host="127.0.0.1", no_monitor=True, live=False, symbols_file=None)
+    port, cmd = _peer(args, TraderConfig())
+    assert port == 8001 and "--crypto" in cmd and "--no-monitor" in cmd
+    args.port = 8001
+    port, cmd = _peer(args, crypto_config())
+    assert port == 8000 and "--crypto" not in cmd and "--max-positions" in cmd
+    args.live = True
+    assert _peer(args, crypto_config())[1] is None                          # never starts a real-money desk

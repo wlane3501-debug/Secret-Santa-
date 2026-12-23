@@ -63,6 +63,26 @@ def _cfg(args) -> TraderConfig:
     return cfg
 
 
+def _peer(args, cfg) -> tuple[int, list[str] | None]:
+    """Where the other desk lives (stocks <-> crypto) and how to start it."""
+    import sys
+
+    port = args.peer_port or (8001 if args.port == 8000 else 8000)
+    cmd = [sys.executable, "-m", "ai_trader", "app", "--alpaca", "--port", str(port), "--host", args.host]
+    if args.no_monitor:
+        cmd.append("--no-monitor")
+    if args.live:
+        return port, None  # never start a real-money desk from a button
+    if cfg.crypto:  # the other one is the stock desk: same watchlist and limits as the start file
+        wl = Path(args.symbols_file).with_name("watchlist.txt") if args.symbols_file else Path.cwd() / "watchlist.txt"
+        if wl.exists():
+            cmd += ["--symbols-file", str(wl)]
+        cmd += ["--max-positions", "6"]
+    else:
+        cmd.append("--crypto")
+    return port, cmd
+
+
 def parse_symbols(text: str = "", path: str | None = None) -> list[str]:
     """Symbols from a comma list and/or a watchlist file (one or more per line, # for comments)."""
     raw = [text or ""]
@@ -101,8 +121,13 @@ def main(argv=None) -> None:
     ap_.add_argument("--alpaca", action="store_true", help="drive an Alpaca account instead of the demo market")
     ap_.add_argument("--symbols", default="", help="with --alpaca: comma list (default AAPL,MSFT,NVDA)")
     ap_.add_argument("--live", action="store_true", help="REAL MONEY (with --alpaca): also needs AI_TRADER_ALLOW_LIVE=yes")
+    ap_.add_argument("--peer-port", type=int, help="port of the other desk (stocks <-> crypto); default 8000/8001")
     ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
     ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
+
+    ac = sub.add_parser("academy", help="classrooms of AI students test and invent day-trading methods")
+    ac.add_argument("--generations", type=int, default=8)
+    ac.add_argument("-v", "--verbose", action="store_true")
 
     lab = sub.add_parser("lab", help="test strategy changes on months of real prices (run overnight/weekends)")
     lab.add_argument("--symbols-file", help="stock watchlist (default: watchlist.txt next to the desk)")
@@ -130,6 +155,13 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(asctime)s %(message)s")
+    if args.cmd == "academy":
+        from .academy import run_academy
+
+        rep = run_academy(generations=args.generations)
+        print(f"Academy {rep['status']}: {len(rep.get('leaderboard', []))} methods ranked, "
+              f"{len(rep.get('recommended', []))} recommended")
+        return
     if args.cmd == "lab":
         from .nightly import run_lab
 
@@ -146,6 +178,7 @@ def main(argv=None) -> None:
         if args.alpaca:
             syms = parse_symbols(args.symbols, args.symbols_file) or (CRYPTO_DEFAULT if cfg.crypto else ["AAPL", "MSFT", "NVDA"])
             runner = DeskRunner("alpaca", syms, cfg, live=args.live)
+            runner.peer.port, runner.peer.cmd = _peer(args, cfg)
         else:
             runner = DeskRunner("demo", cfg=cfg, speed=args.speed, trend_strength=args.trend_strength)
         serve(runner, args.host, args.port)

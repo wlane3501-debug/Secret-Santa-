@@ -110,6 +110,10 @@ class DeskRunner:
         self.intel: dict = {"status": "not loaded yet"}
         self._intel_lock = threading.Lock()
         self._intel_thread: threading.Thread | None = None
+        from .procs import Academy, Peer
+
+        self.peer = Peer("crypto" if self.cfg.crypto else "stocks", None, None)  # set by the CLI
+        self.academy = Academy()
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
         threading.Thread(target=self._forward_worker, daemon=True, name="forward").start()
 
