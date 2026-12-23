@@ -213,6 +213,7 @@ def test_new_rules_trend_filter_no_flip_and_wider_stops():
     from ai_trader.portfolio import Portfolio
 
     cfg = TraderConfig()
+    cfg.strategy.trend_block, cfg.strategy.no_flip_after_loss = 1.5, True  # off by default; test the switches
     rm = RiskManager(cfg.risk, cfg.strategy, cfg.costs)
     pf = Portfolio(100_000)
 

@@ -63,11 +63,15 @@ class StrategyConfig:
     # stop distance = max(stop_atr x ATR, stop_swing x typical 30-min move). 0 turns it off.
     # A wider stop means fewer shares, so the dollars at risk per trade stay the same.
     stop_swing: float = 1.5
+    # Tested on 4 months of real 5-minute bars (25 stocks, Aug-Dec 2026): swing-sized stops
+    # beat the old stops in both halves (-12.2% vs -15.7%, then +7.6% vs +1.9%); 2.0 was worse.
+    # The two rules below are OFF because the same test didn't support them: the trend filter
+    # lost more (-16.8% vs -15.5%), and no-flipping helped one half and hurt the other.
     # Don't fight a clear trend for the day: no longs when the stock is down more than
     # trend_block "normal moves" since the open, no shorts when it is up that much. 0 = off.
-    trend_block: float = 1.5
+    trend_block: float = 0.0
     # After a losing trade, no trade the opposite way in that stock for the rest of the day.
-    no_flip_after_loss: bool = True
+    no_flip_after_loss: bool = False
     opening_range_bars: int = 6  # the opening range is the first 30 minutes
     # First entry decision is on the close of bar 11 (10:25-10:30), i.e. at 10:30 ET with a full
     # hour of data. Before that the team only watches: signals, trends and skill weights update.

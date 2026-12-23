@@ -175,6 +175,9 @@ class Desk:
             self._consider(proposal, row)
 
         self.risk.on_mark(self.portfolio.equity())
+        if self.risk.killed and not getattr(self, "_kill_logged", False):
+            self._kill_logged = True
+            self._log(row.name, symbol, "KILL SWITCH", reason=f"kill switch: {self.risk.kill_reason}")
         if self.risk.killed and self.portfolio.all_positions():
             for s in list(self.portfolio.all_positions()):
                 self._exit(s, self.portfolio.marks[s], row, f"kill switch: {self.risk.kill_reason}")
