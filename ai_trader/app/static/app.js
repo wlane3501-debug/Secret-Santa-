@@ -254,6 +254,9 @@ function niceTicks(min, max, count) {
 }
 
 function lineChart(box, pts, opts = {}) {
+  if (window.Chart3D && Chart3D.ok) {
+    return Chart3D.line(box, [{ pts, color: "--series-1" }], { ...opts, fmt: opts.fmt || ((v) => money(v, 0)), xfmt: opts.xfmt || shortDate });
+  }
   fill(box);
   const W = box.clientWidth || 320, H = box.clientHeight || 200;
   const m = { l: 48, r: 8, t: 10, b: 24 };
@@ -548,8 +551,19 @@ $("theme-btn").addEventListener("click", () => {
   document.documentElement.dataset.theme = t;
   localStorage.setItem("ai-desk-theme", t);
   lastCurveKey = "";
+  dispatchEvent(new Event("theme-change"));
   if (state) render(state);
 });
+
+// ---------- 3D / flat charts ----------
+function syncViewBtn() {
+  const b = $("view-btn"), ok = window.Chart3D && Chart3D.ok;
+  b.hidden = !ok; if (!ok) return;
+  const on = Chart3D.is3d(); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "3D" : "Flat";
+}
+$("view-btn").addEventListener("click", () => { if (window.Chart3D) { Chart3D.setMode(!Chart3D.is3d()); syncViewBtn(); } });
+addEventListener("chart3d-ready", () => { syncViewBtn(); lastCurveKey = ""; if (state) render(state); });
+if (window.Chart3D) syncViewBtn(); else $("view-btn").hidden = true;
 
 // ---------- Hero HQ: 3D when the device supports it, 2D otherwise ----------
 let hqMode = "2d", lastHoloFetch = 0;

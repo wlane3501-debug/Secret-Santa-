@@ -220,7 +220,7 @@ const Desk = (() => {
     try {
       const d = await api("/api/bars?symbol=" + encodeURIComponent(selected) + "&n=400");
       const key = d.symbol + (d.bars.length && d.bars[d.bars.length - 1].join()) + (d.markers || []).length;
-      if (!chart) chart = new Candles($("candles"), $("readout"));
+      if (!chart) chart = window.Chart3D && Chart3D.ok ? Chart3D.candles($("candles"), $("readout"), ind) : new Candles($("candles"), $("readout"));
       if (key !== lastBarsKey) { lastBarsKey = key; chart.set(d); renderBarTable(d); }
       if (window.HQ3D && window.HQ3D.setBars) window.HQ3D.setBars(d);
     } catch (e) { /* the state poll shows connection problems */ }
@@ -444,6 +444,11 @@ const Desk = (() => {
   }
   function legendKey(v, label) { return el("span", { class: "lkey" }, el("i", { style: `background:var(${v})` }), label); }
   function multiLine(box, series) {
+    if (window.Chart3D && Chart3D.ok) {
+      box.classList.add("chart");
+      return Chart3D.line(box, series.map(([v, c]) => ({ pts: c, color: v, name: v === "--series-1" ? "Short builders" : v === "--series-2" ? "SRS" : "Builders (buy & hold)" })),
+        { log: true, label: "Paper bet-against-housing equity", xfmt: (d) => new Date(d).getFullYear() });
+    }
     // log-scale multi-series chart for long backtests, with a hover readout
     const W = Math.max(320, box.clientWidth || 1000), H = 260, P = { l: 52, r: 10, t: 10, b: 22 };
     const all = series.flatMap(([, c]) => c.map((p) => p[1])).filter((v) => v > 0);
@@ -464,5 +469,6 @@ const Desk = (() => {
     box.replaceChildren(svg);
   }
 
+  addEventListener("chart3d-ready", () => { chart = null; lastBarsKey = ""; loadBars(true); });
   return { renderTerminal, loadBars, setupIndicators, pollLab, startLab, renderLab, pollIntel, spark };
 })();

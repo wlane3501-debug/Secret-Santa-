@@ -17,6 +17,7 @@
   <script src="/static/theme.js"></script>
   <script src="/static/hq.js" defer></script>
   <script src="/static/hq3d.js" type="module"></script>
+  <script src="/static/chart3d.js" type="module"></script>
   <script src="/static/desk.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
@@ -27,6 +28,7 @@
       <span>AI Desk</span>
     </div>
     <div class="topbar-right">
+      <button class="view-btn" type="button" id="view-btn" aria-pressed="true" title="Show charts in 3D or flat">3D</button>
       <button class="icon-btn" type="button" id="theme-btn" aria-label="Switch between dark and light theme">◐</button>
       <span id="account-chip" class="chip">…</span>
       <span id="clock" class="muted small"></span>
@@ -97,7 +99,7 @@
             </fieldset>
           </div>
           <div class="candles-box" id="candles"></div>
-          <p class="muted small chart-help">5-minute candles. ▲ blue = entry, ▼ green/red = exit at a profit/loss (faded = paper trade). Lines: blue entry, red dashed stop, green dashed target. Drag to scroll, scroll or pinch to zoom, double-click to reset.</p>
+          <p class="muted small chart-help">5-minute candles. ▲ blue = entry, ▼ green/red = exit at a profit/loss (faded = paper trade). Lines: blue entry, red dashed stop, green dashed target. Drag to scroll through time, scroll or pinch to zoom, right-drag (or Shift-drag) to turn the chart, double-click to reset. The 3D button at the top switches every chart between 3D and flat.</p>
           <details class="table-view" id="bars-table"><summary>View the last 20 bars as a table</summary><div></div></details>
         </div>
         <div class="card call-card" id="callbox"></div>
