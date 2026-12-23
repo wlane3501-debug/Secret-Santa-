@@ -65,6 +65,23 @@ class AlpacaBroker:
     def positions(self) -> dict[str, float]:
         return {p["symbol"]: float(p["qty"]) for p in self._get(f"{self.base}/v2/positions")}
 
+    def fills(self, after: datetime) -> list[dict]:
+        """The account's order fills since `after`, oldest first: [{symbol, qty (+buy/-sell), price, time}]."""
+        out, token = [], None
+        for _ in range(50):  # 100 per page; 50 pages is far more than a month of desk trading
+            params = {"after": after.strftime("%Y-%m-%dT%H:%M:%SZ"), "direction": "asc", "page_size": 100}
+            if token:
+                params["page_token"] = token
+            page = self._get(f"{self.base}/v2/account/activities/FILL", **params)
+            for a in page:
+                q = float(a["qty"])
+                out.append({"symbol": a["symbol"], "qty": q if a["side"] == "buy" else -q,
+                            "price": float(a["price"]), "time": a["transaction_time"]})
+            if len(page) < 100:
+                break
+            token = page[-1]["id"]
+        return out
+
     def market_order(self, symbol: str, qty: float) -> None:
         if qty == 0:
             return

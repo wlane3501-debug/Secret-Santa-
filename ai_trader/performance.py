@@ -1,0 +1,92 @@
+"""Account performance by stock: top earners and top losers for the latest trading day,
+the last 7 days and the last 30 days, plus the cumulative profit curve behind them.
+
+Profit is realized profit from closed trades, after costs. With Alpaca it comes from the
+account's own fills (so it survives restarts of the desk); in the demo it comes from the
+desk's trade book. Positions the desk doesn't manage (another bot's, or ones you placed
+by hand) are left out.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+
+import pandas as pd
+
+PERIODS = (("day", "Latest trading day", None), ("week", "Last 7 days", 7), ("month", "Last 30 days", 30))
+TOP_N = 5
+
+
+def closes_from_fills(fills: list[dict]) -> list[dict]:
+    """Turn broker fills into closed-trade profits, matched first-in first-out.
+
+    fills: [{"symbol", "qty" (signed: + buy, - sell), "price", "time"}] in time order.
+    Returns [{"symbol", "time", "pnl", "side"}], one row per closing fill.
+    """
+    lots: dict[str, list[list[float]]] = defaultdict(list)  # symbol -> [[signed qty, price], ...]
+    out = []
+    for f in fills:
+        s, q, p = f["symbol"], float(f["qty"]), float(f["price"])
+        book, pnl, closed = lots[s], 0.0, False
+        while q and book and (book[0][0] > 0) != (q > 0):
+            m = min(abs(q), abs(book[0][0]))
+            sign = 1 if book[0][0] > 0 else -1
+            pnl += m * (p - book[0][1]) * sign
+            book[0][0] -= m * sign
+            q += m * sign
+            closed = True
+            if abs(book[0][0]) < 1e-9:
+                book.pop(0)
+        if abs(q) > 1e-9:
+            book.append([q, p])
+        if closed:
+            out.append({"symbol": s, "time": pd.Timestamp(f["time"]), "pnl": pnl,
+                        "side": "long" if f["qty"] < 0 else "short"})
+    return out
+
+
+def summarize(closes: list[dict], now: pd.Timestamp) -> dict:
+    """Top earners/losers per period and a cumulative profit curve over the last 30 days."""
+    closes = sorted(closes, key=lambda c: c["time"])
+    now = pd.Timestamp(now)
+    days = sorted({c["time"].normalize() for c in closes if c["time"] <= now})
+    last_day = days[-1] if days else None
+    periods = {}
+    for key, label, n in PERIODS:
+        if n is None:
+            start = last_day
+            label = label + (f" ({last_day:%a %b} {last_day.day})" if last_day is not None else "")
+        else:
+            start = now.normalize() - pd.Timedelta(days=n - 1)
+        rows = [c for c in closes if start is not None and c["time"] >= start and c["time"] <= now]
+        per: dict[str, dict] = {}
+        for c in rows:
+            d = per.setdefault(c["symbol"], {"symbol": c["symbol"], "pnl": 0.0, "trades": 0, "wins": 0})
+            d["pnl"] += c["pnl"]; d["trades"] += 1; d["wins"] += c["pnl"] > 0
+        ranked = sorted(per.values(), key=lambda d: d["pnl"], reverse=True)
+        for d in ranked:
+            d["pnl"] = round(d["pnl"], 2)
+        wins = sum(c["pnl"] > 0 for c in rows)
+        periods[key] = {
+            "label": label,
+            "from": None if start is None else str(start.date()),
+            "total": round(sum(c["pnl"] for c in rows), 2),
+            "trades": len(rows),
+            "win_rate": round(100 * wins / len(rows), 1) if rows else None,
+            "earners": [d for d in ranked if d["pnl"] > 0][:TOP_N],
+            "losers": sorted([d for d in ranked if d["pnl"] < 0], key=lambda d: d["pnl"])[:TOP_N],
+            "by_symbol": ranked,
+        }
+    month_start = now.normalize() - pd.Timedelta(days=29)
+    run, curve = 0.0, []
+    for c in closes:
+        if month_start <= c["time"] <= now:
+            run += c["pnl"]
+            curve.append([str(c["time"]), round(run, 2)])
+    return {"periods": periods, "curve": curve, "as_of": str(now)}
+
+
+def demo_closes(trades) -> list[dict]:
+    """Closed trades from the desk's own book (demo mode). Paper (shadow) trades don't count."""
+    return [{"symbol": t.symbol, "time": pd.Timestamp(t.exit_time), "pnl": t.net_pnl,
+             "side": "long" if t.direction > 0 else "short"} for t in trades if not t.shadow]

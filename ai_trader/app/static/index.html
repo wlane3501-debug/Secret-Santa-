@@ -61,11 +61,12 @@
         <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
       </div>
 
-      <div class="card equity-hero">
+      <button type="button" class="card equity-hero perf-open" aria-haspopup="dialog" aria-label="Account equity. Open top earners and losers">
         <div class="label">Account equity</div>
         <div id="hero" class="hero">—</div>
         <div id="hero-sub" class="hero-sub"></div>
-      </div>
+        <div class="perf-hint">Top earners &amp; losers ›</div>
+      </button>
 
       <div class="kpi-grid" id="kpis"></div>
 
@@ -103,7 +104,7 @@
           <details class="table-view" id="bars-table"><summary>View the last 20 bars as a table</summary><div></div></details>
         </div>
         <div class="card call-card" id="callbox"></div>
-        <div class="card acct-card"><h2>Account</h2><div id="acctbox"></div></div>
+        <div class="card acct-card"><div class="acct-head"><h2>Account</h2><button type="button" class="link-btn perf-open">Top earners &amp; losers ›</button></div><div id="acctbox"></div></div>
         <div class="card watch-card"><h2>Watchlist</h2><div id="watch-table" class="table-wrap"></div></div>
         <div class="card pos-card"><h2>Open positions</h2><div id="pos-table" class="table-wrap"></div></div>
         <div class="card blot-card"><h2>Order blotter</h2><div id="blotter" class="table-wrap"></div></div>
@@ -204,6 +205,14 @@
   <dialog id="hero-sheet" class="sheet" aria-labelledby="hero-sheet-name">
     <form method="dialog">
       <div id="hero-sheet-body"></div>
+      <button class="btn" value="close">Close</button>
+    </form>
+  </dialog>
+
+  <dialog id="perf-sheet" class="sheet perf-sheet" aria-labelledby="perf-title">
+    <form method="dialog">
+      <div class="perf-top"><h2 id="perf-title" tabindex="-1">Account overview</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
+      <div id="perf-body"><p class="muted">Loading…</p></div>
       <button class="btn" value="close">Close</button>
     </form>
   </dialog>

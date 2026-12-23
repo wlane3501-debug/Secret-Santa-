@@ -593,3 +593,89 @@ $("welcome-ok").addEventListener("click", () => { localStorage.setItem("ai-desk-
 takeTokenFromUrl();
 setTab(tab);
 if (token) startPolling(); else showLogin();
+
+
+// ---- Account overview sheet: top earners and losers, day / week / month, with charts ----
+const PERIOD_KEYS = ["day", "week", "month"];
+let perfData = null, perfPeriod = "month";
+
+function perfList(rows, total, emptyText) {
+  if (!rows.length) return el("p", { class: "muted small perf-empty" }, emptyText);
+  const big = Math.max(...rows.map((r) => Math.abs(r.pnl)), 1e-9);
+  return el("ol", { class: "perf-list" }, rows.map((r, i) =>
+    el("li", {},
+      el("span", { class: "perf-rank" }, String(i + 1)),
+      el("span", { class: "perf-sym" }, r.symbol),
+      el("span", { class: "perf-bar" }, el("i", { class: r.pnl >= 0 ? "up" : "down", style: `width:${Math.max(4, 100 * Math.abs(r.pnl) / big)}%` })),
+      el("span", { class: "perf-pnl " + tone(r.pnl) }, signedMoney(r.pnl)),
+      el("span", { class: "perf-meta muted" }, `${r.trades} trade${r.trades === 1 ? "" : "s"} · ${r.wins} won`),
+    )));
+}
+
+function perfSection(title, kind, d) {
+  return el("section", { class: "perf-section" },
+    el("h3", {}, title),
+    PERIOD_KEYS.map((k) => {
+      const p = d.periods[k];
+      return el("div", { class: "perf-period" },
+        el("div", { class: "perf-period-head" }, el("b", {}, p.label),
+          el("span", { class: "muted small" }, p.trades ? `${p.trades} closed trades · net ${signedMoney(p.total)}` : "no closed trades")),
+        perfList(p[kind], p.total, kind === "earners" ? "No winning stocks in this period." : "No losing stocks in this period."));
+    }));
+}
+
+function perfBarsChart(box, rows) {
+  // Profit by stock for the chosen period: 3D bars, green above zero, red below.
+  fill(box);
+  if (!rows.length) { box.append(el("p", { class: "muted small perf-empty" }, "No closed trades in this period.")); return; }
+  const big = Math.max(...rows.map((r) => Math.abs(r.pnl)), 1e-9);
+  box.append(el("div", { class: "perf-bars3d", role: "img", "aria-label": "Profit by stock: " + rows.map((r) => `${r.symbol} ${signedMoney(r.pnl)}`).join(", ") },
+    rows.map((r) => el("div", { class: "pb-col", title: `${r.symbol}: ${signedMoney(r.pnl)} from ${r.trades} trades` },
+      el("div", { class: "pb-half pb-pos" }, r.pnl > 0 ? el("div", { class: "pb-bar up", style: `height:${100 * r.pnl / big}%` }) : null),
+      el("div", { class: "pb-half pb-neg" }, r.pnl < 0 ? el("div", { class: "pb-bar down", style: `height:${100 * -r.pnl / big}%` }) : null),
+      el("div", { class: "pb-sym" }, r.symbol, el("span", { class: "pb-val " + tone(r.pnl) }, signedMoney(r.pnl)))))));
+}
+
+function renderPerf() {
+  const d = perfData, body = $("perf-body");
+  if (!d) return;
+  if (d.error) { fill(body, el("p", { class: "error" }, d.error)); return; }
+  const totals = el("div", { class: "perf-totals" }, PERIOD_KEYS.map((k) => {
+    const p = d.periods[k];
+    return el("div", { class: "perf-total" }, el("div", { class: "label" }, p.label),
+      el("div", { class: "perf-total-v " + tone(p.total) }, signedMoney(p.total)),
+      el("div", { class: "muted small" }, p.win_rate == null ? "no trades" : `${p.trades} trades · ${p.win_rate}% won`));
+  }));
+  const tabs = el("div", { class: "perf-tabs", role: "tablist", "aria-label": "Chart period" }, PERIOD_KEYS.map((k) =>
+    el("button", { type: "button", role: "tab", "aria-selected": String(k === perfPeriod), class: k === perfPeriod ? "seg on" : "seg",
+      onclick: () => { perfPeriod = k; renderPerf(); } }, { day: "Day", week: "Week", month: "Month" }[k])));
+  const curveBox = el("div", { class: "chart perf-curve" }), barsBox = el("div", { class: "perf-bars-box" });
+  fill(body,
+    totals,
+    perfSection("Top earners", "earners", d),
+    perfSection("Top losers", "losers", d),
+    el("section", { class: "perf-section" },
+      el("h3", {}, "Charts"),
+      el("div", { class: "perf-chart-head" }, el("b", {}, "Profit by stock"), tabs),
+      barsBox,
+      el("div", { class: "perf-chart-head" }, el("b", {}, "Running profit, last 30 days"),
+        el("span", { class: "muted small" }, "each step is a closed trade")),
+      curveBox),
+    el("p", { class: "muted small" }, `Realized profit from closed trades (${d.source}). Open positions aren't counted until they close.`));
+  perfBarsChart(barsBox, d.periods[perfPeriod].by_symbol);
+  const pts = d.curve.length ? [[d.curve[0][0], 0], ...d.curve] : [];
+  if (pts.length) lineChart(curveBox, pts, { baseline: 0, label: "Running profit", fmt: (v) => (v > 0 ? "+" : v < 0 ? MINUS : "") + compactMoney(Math.abs(v)) });
+  else fill(curveBox, el("p", { class: "muted small perf-empty" }, "No closed trades in the last 30 days yet."));
+}
+
+async function openPerf() {
+  const sheet = $("perf-sheet");
+  fill($("perf-body"), el("p", { class: "muted" }, "Loading…"));
+  sheet.showModal();
+  sheet.scrollTop = 0;
+  $("perf-title").focus({ preventScroll: true });
+  try { perfData = await api("/api/performance"); }
+  catch (e) { perfData = { error: "Couldn't load the overview: " + e.message }; }
+  renderPerf();
+}
+document.querySelectorAll(".perf-open").forEach((b) => b.addEventListener("click", openPerf));

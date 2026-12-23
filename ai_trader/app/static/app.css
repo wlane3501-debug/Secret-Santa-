@@ -625,3 +625,56 @@ body::before {
 @media (min-width: 1100px) { .candles-box.c3d { height: 480px; } .chart.c3d { height: 280px; } }
 .c3d-tip[hidden] { display: none; }
 @media (max-width: 600px) { .candles-box.c3d { height: 270px; } .chart.c3d { height: 210px; } }
+
+/* ---- Account overview sheet ---- */
+button.equity-hero { display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; }
+button.equity-hero:focus-visible { outline: 2px solid var(--series-1); outline-offset: 3px; }
+.perf-hint { margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--series-1); }
+.acct-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.acct-head h2 { margin: 0; }
+.acct-head .link-btn { background: none; border: 0; padding: 4px 0; font: inherit; font-size: 13px; font-weight: 600; color: var(--series-1); cursor: pointer; }
+dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
+.perf-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+.perf-top h2 { margin: 0; font-size: 21px; }
+.perf-totals { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.perf-total { padding: 12px; border-radius: 14px; background: var(--glass, var(--surface-2)); border: 1px solid var(--border); box-shadow: var(--depth, none); }
+.perf-total .label { font-size: 12px; color: var(--text-secondary); }
+.perf-total-v { font-size: 20px; font-weight: 700; margin: 4px 0 2px; font-variant-numeric: tabular-nums; }
+.perf-section { margin-top: 18px; }
+.perf-section h3 { margin: 0 0 8px; font-size: 16px; }
+.perf-period { padding: 10px 0; border-top: 1px solid var(--border); }
+.perf-period-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 6px; font-size: 14px; }
+.perf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.perf-list li { display: grid; grid-template-columns: 20px 64px 1fr 96px; grid-template-areas: "r s b p" ". m m m"; align-items: center; column-gap: 10px; font-size: 14px; }
+.perf-rank { grid-area: r; color: var(--text-secondary); font-size: 12px; text-align: right; }
+.perf-sym { grid-area: s; font-weight: 700; }
+.perf-bar { grid-area: b; height: 10px; border-radius: 5px; background: color-mix(in srgb, var(--text-secondary) 14%, transparent); overflow: hidden; }
+.perf-bar i { display: block; height: 100%; border-radius: 5px; }
+.perf-bar i.up { background: linear-gradient(90deg, color-mix(in srgb, var(--candle-up) 55%, transparent), var(--candle-up)); }
+.perf-bar i.down { background: linear-gradient(90deg, color-mix(in srgb, var(--candle-down) 55%, transparent), var(--candle-down)); }
+.perf-pnl { grid-area: p; text-align: right; font-weight: 700; font-variant-numeric: tabular-nums; }
+.perf-meta { grid-area: m; font-size: 12px; }
+.perf-empty { margin: 4px 0; }
+.perf-chart-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0 8px; font-size: 14px; }
+.perf-tabs { display: flex; gap: 6px; }
+.perf-tabs .seg { padding: 4px 12px; font-size: 13px; }
+.perf-curve.chart.c3d, .perf-curve { height: 260px; }
+/* 3D-styled bars: each column is a lit block standing on a tilted floor */
+.perf-bars3d { display: flex; gap: 8px; height: 230px; padding: 8px 6px 0; overflow-x: auto; transform: perspective(900px) rotateX(10deg); transform-origin: bottom;
+  border-radius: 14px; background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--series-1) 6%, transparent)); }
+.pb-col { flex: 1 0 62px; max-width: 84px; display: grid; grid-template-rows: 1fr 1fr auto; }
+.pb-half { position: relative; }
+.pb-pos { display: flex; align-items: flex-end; border-bottom: 1px solid var(--border); }
+.pb-neg { display: flex; align-items: flex-start; }
+.pb-bar { position: relative; width: 100%; min-height: 3px; border-radius: 4px; }
+.pb-bar.up { background: linear-gradient(90deg, color-mix(in srgb, var(--candle-up) 70%, #000) 0 22%, var(--candle-up) 22% 100%); box-shadow: 0 -6px 16px color-mix(in srgb, var(--candle-up) 35%, transparent); }
+.pb-bar.down { background: linear-gradient(90deg, color-mix(in srgb, var(--candle-down) 70%, #000) 0 22%, var(--candle-down) 22% 100%); box-shadow: 0 6px 16px color-mix(in srgb, var(--candle-down) 35%, transparent); }
+.pb-val { display: block; font-size: 11px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pb-sym { text-align: center; font-size: 12px; font-weight: 700; padding: 6px 0 4px; }
+@media (max-width: 600px) {
+  .perf-totals { gap: 6px; }
+  .perf-total { padding: 8px; }
+  .perf-total-v { font-size: 16px; }
+  .perf-list li { grid-template-columns: 18px 56px 1fr 84px; }
+  .perf-curve.chart.c3d, .perf-curve { height: 210px; }
+}

@@ -220,6 +220,34 @@ class DeskRunner:
             ft.lock.release()
         return self._fwd_cache
 
+    def performance(self) -> dict:
+        """Top earners and losers for the latest day, 7 days and 30 days (cached for a minute)."""
+        import time as _time
+        from datetime import datetime, timedelta, timezone
+
+        from ..performance import closes_from_fills, demo_closes, summarize
+
+        cached = getattr(self, "_perf_cache", None)
+        if cached and _time.time() - cached[0] < 60 and self.mode == "alpaca":
+            return cached[1]
+        if self.mode == "alpaca":
+            after = datetime.now(timezone.utc) - timedelta(days=35)
+            mine = set(self.session.symbols)
+            fills = [f for f in self.session.broker.fills(after) if f["symbol"] in mine]  # not the other bot's
+            closes = closes_from_fills(fills)
+            for c in closes:
+                c["time"] = c["time"].tz_convert("America/New_York").tz_localize(None)
+            now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+            source = "Alpaca paper account fills" if self.account == "paper" else "Alpaca account fills"
+        else:
+            with self.lock:
+                closes = demo_closes(self.desk.portfolio.trades)
+                now = self.clock if self.clock is not None else pd.Timestamp.now()
+            source = "simulated demo trades"
+        out = clean({**summarize(closes, now), "source": source})
+        self._perf_cache = (_time.time(), out)
+        return out
+
     def bars(self, symbol: str, n: int = 240) -> dict:
         with self.lock:
             log_ = self.desk.bar_log.get(symbol)
