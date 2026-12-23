@@ -110,7 +110,7 @@ window.Academy = (() => {
       const ms = r.methods.filter((m) => m.market === "stocks");
       cards.push(el("div", { class: "card ac-class" },
         el("div", { class: "ac-class-head" }, el("h3", {}, "📚 Methods classroom"), el("span", { class: "chip small" }, "every method")),
-        el("p", { class: "muted small" }, `Tests all ${new Set(r.methods.map((m) => m.name)).size} classic day-trading methods with the same stop (1.5 ATR) and target (2R), on stocks and on crypto.`),
+        el("p", { class: "muted small" }, `Tests all ${new Set(r.methods.map((m) => m.name)).size} classic day-trading methods with the same exits (a 1.5 ATR stop and a 2R target; crypto gets a 5× wider stop so its fees don't swamp each trade).`),
         room(ms.map((m) => ({ name: m.name.split(" ")[0], h: m.study.t, cls: examCls(m.exam), tip: `${m.name}: exam ${R(m.exam.avg_r)} a trade over ${m.exam.trades} trades` })))));
     }
     for (const c of r.classrooms || []) {

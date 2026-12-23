@@ -121,3 +121,14 @@ def test_every_stock_method_can_trade_inside_the_window():
     m = A.Market("stocks", {f"S{i}": synthetic_market(days=60, seed=i) for i in range(4)})
     silent = [k for k in A.CATALOG if len(A.simulate(m, {"signals": [k], **A.DEFAULT_EXIT})[0]) == 0]
     assert silent == []
+
+
+def test_crypto_class_uses_wide_stops_and_restarts_when_the_space_changes():
+    import random
+    m = A.Market("crypto", {k: v.tz_localize(None) for k, v in random_market(2, 30).items()})
+    state = {"crypto": {"students": [{"name": "Old", "recipe": {"signals": ["ema_cross"], "stop_atr": 1.0}}],
+                        "generation": 9, "history": []}}
+    out = A.run_class(m, "crypto", "C", ["ema_cross", "donchian"], "all", state, 2, 0)
+    assert out["generation"] == 2 and state["crypto"]["wide"] == A.WIDE["crypto"]
+    assert all(s["recipe"]["stop_atr"] >= 2.5 for s in state["crypto"]["students"])
+    assert A.random_recipe(random.Random(0), ["orb"])["stop_atr"] <= 3.0

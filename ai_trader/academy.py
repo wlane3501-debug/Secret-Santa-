@@ -401,17 +401,23 @@ CLASSROOMS = [
 STUDENTS_PER_CLASS = 12
 
 
-def random_recipe(rng: random.Random, pool: list[str]) -> dict:
+# Crypto fees (~0.6% a round trip) swamp a 5-minute stop, so crypto students work with stops
+# several times wider: targets big enough that fees are a small part of each trade.
+WIDE = {"stocks": 1.0, "crypto": 5.0}
+
+
+def random_recipe(rng: random.Random, pool: list[str], wide: float = 1.0) -> dict:
     k = rng.choice([1, 1, 2, 2, 3])
     sigs = rng.sample(pool, min(k, len(pool)))
-    return {"signals": sigs, "need": rng.randint(1, len(sigs)), "stop_atr": rng.choice([1.0, 1.5, 2.0, 2.5, 3.0]),
+    return {"signals": sigs, "need": rng.randint(1, len(sigs)),
+            "stop_atr": round(wide * rng.choice([1.0, 1.5, 2.0, 2.5, 3.0]), 2),
             "rr": rng.choice([1.0, 1.5, 2.0, 2.5, 3.0]), "hold": rng.choice([6, 12, 24, 48, 999]),
             "start": rng.choice([3, 6, 12, 18]), "stop_before": rng.choice([3, 6, 12, 24]),
             "with_trend": rng.random() < 0.3, "min_rel_volume": rng.choice([0, 0, 0, 1.2, 1.5]),
             "side": rng.choice(["both", "both", "both", "long", "short"])}
 
 
-def mutate(rng: random.Random, r: dict, pool: list[str], exits_only: bool) -> dict:
+def mutate(rng: random.Random, r: dict, pool: list[str], exits_only: bool, wide: float = 1.0) -> dict:
     r = json.loads(json.dumps(r))
     knobs = ["stop_atr", "rr", "hold", "start", "stop_before", "with_trend", "min_rel_volume", "side"]
     if not exits_only:
@@ -431,7 +437,8 @@ def mutate(rng: random.Random, r: dict, pool: list[str], exits_only: bool) -> di
         elif k == "need":
             r["need"] = rng.randint(1, len(r["signals"]))
         elif k in ("stop_atr", "rr"):
-            r[k] = round(min(4.0, max(0.5, r.get(k, 1.5) * rng.choice([0.75, 0.85, 1.15, 1.3]))), 2)
+            hi = 4.0 * (wide if k == "stop_atr" else 1.0)
+            r[k] = round(min(hi, max(0.5, r.get(k, 1.5) * rng.choice([0.75, 0.85, 1.15, 1.3]))), 2)
         elif k == "hold":
             r[k] = rng.choice([3, 6, 12, 24, 48, 999])
         elif k == "start":
@@ -488,14 +495,17 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
               seed: int) -> dict:
     rng = random.Random(seed)
     exits_only = mode == "exits"
+    wide = WIDE.get(m.name, 1.0)
     saved = state.get(key, {})
+    if saved.get("wide", 1.0) != wide:  # the recipe space changed: start a fresh class
+        saved = {}
     students = saved.get("students") or []
     if exits_only and not students:
         # Risk Engineers start from the best-studied catalog entries and work on everything but the entry.
         ranked = sorted(((fitness(evaluate(m, {"signals": [k], **DEFAULT_EXIT})["study"]), k) for k in pool), reverse=True)
         students = [{"recipe": {"signals": [k], "need": 1, **DEFAULT_EXIT}} for _, k in ranked[:STUDENTS_PER_CLASS]]
     while len(students) < STUDENTS_PER_CLASS:
-        students.append({"recipe": random_recipe(rng, pool)})
+        students.append({"recipe": random_recipe(rng, pool, wide)})
     names = iter(rng.sample(STUDENT_NAMES, len(STUDENT_NAMES)))
     for s in students:
         s.setdefault("name", next(names))
@@ -518,7 +528,7 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         while len(keep) + len(kids) < STUDENTS_PER_CLASS:
             a, b = rng.sample(keep, 2)
             child = mutate(rng, crossover(rng, a["recipe"], b["recipe"]) if not exits_only and rng.random() < 0.5
-                           else a["recipe"], pool, exits_only)
+                           else a["recipe"], pool, exits_only, wide)
             if exits_only:
                 child["signals"] = a["recipe"]["signals"]
             kids.append({"recipe": child, "name": spare.pop() if spare else f"S{rng.randint(100, 999)}",
@@ -528,7 +538,7 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         s["exam"] = evaluate(m, s["recipe"])["exam"]  # the Master Scorer's view; students never see it
         s["describe"] = describe(s["recipe"])
     state[key] = {"students": [{k: s[k] for k in ("name", "recipe") if k in s} for s in students],
-                  "generation": gen0 + generations, "history": history[-60:]}
+                  "generation": gen0 + generations, "history": history[-60:], "wide": wide}
     return {"key": key, "name": name, "market": m.name, "generation": gen0 + generations,
             "history": history[-60:], "students": [
                 {"name": s["name"], "describe": s["describe"], "recipe": s["recipe"], "study": s["study"],
@@ -623,7 +633,10 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
         for key, (name, what, _, family) in CATALOG.items():
             if mk == "crypto" and key in ("gap_go", "gap_fade"):
                 continue
-            ev = evaluate(m, {"signals": [key], "need": 1, **DEFAULT_EXIT})
+            exit_ = {**DEFAULT_EXIT, "stop_atr": DEFAULT_EXIT["stop_atr"] * WIDE.get(mk, 1.0)}
+            if mk == "crypto":
+                exit_["hold"] = 999  # wider stops need time: hold until the target, stop or day's end
+            ev = evaluate(m, {"signals": [key], "need": 1, **exit_})
             methods.append({"id": f"{mk}:{key}", "name": name, "what": what, "family": family, "market": mk,
                             "by": "Methods classroom", "study": ev["study"], "exam": ev["exam"]})
     report["methods"] = methods
