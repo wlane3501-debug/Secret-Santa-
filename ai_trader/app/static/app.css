@@ -746,3 +746,12 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 #ac-board td:last-child { white-space: normal; min-width: 150px; }
 #ac-board td:nth-child(3) { white-space: normal; min-width: 110px; }
 @media (max-width: 600px) { .brand span { display: none; } }
+.perf-review-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
+.perf-review-item { padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--glass, var(--surface-2)); display: grid; gap: 4px; align-content: start; }
+.sc-table td { vertical-align: top; }
+.sc-table td:nth-child(8) { min-width: 220px; white-space: normal; }
+.sc-pip { display: inline-flex; align-items: center; gap: 6px; }
+.sc-track { display: block; width: 40px; height: 6px; border-radius: 3px; overflow: hidden;
+  background: color-mix(in srgb, var(--text-secondary) 18%, transparent); }
+.sc-track i { display: block; height: 100%; border-radius: 3px; background: #e0a42b; }
+.sc-track i.hi { background: var(--candle-up); } .sc-track i.lo { background: var(--candle-down); }

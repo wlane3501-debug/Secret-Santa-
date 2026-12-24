@@ -69,6 +69,14 @@ class Market:
             f["prev_hi"] = f["high"].shift(1)
             f["prev_lo"] = f["low"].shift(1)
             f["left"] = f["bars_in_day"] - 1 - f["bar_of_day"]
+            # Key levels (prices the last 30 days kept turning at), known before the day starts.
+            from .scorecard import daily_bars, levels_by_day
+
+            lv = levels_by_day(daily_bars(df, crypto))
+            lv.index = [str(pd.Timestamp(d).date()) for d in lv.index]
+            day_key = pd.Series([str(pd.Timestamp(d).date()) for d in f["session"]], index=f.index)
+            f["lvl_up"] = day_key.map(lv["lvl_up"]).astype(float)
+            f["lvl_dn"] = day_key.map(lv["lvl_dn"]).astype(float)
             f["sym"] = sym
             frames.append(f)
         if not frames:
@@ -248,6 +256,18 @@ def s_squeeze(m, p):
     return _sig(quiet & (r > 2 * rv), quiet & (r < -2 * rv))
 
 
+def s_level_break(m, p):
+    c, up, dn = m.c, m.x("lvl_up"), m.x("lvl_dn")
+    return _sig(_cross_up(c, up), _cross_up(-c, -dn))
+
+
+def s_level_bounce(m, p):
+    # Price dips to a floor that held at least 3 times in the last 30 days, and closes back above it.
+    c, lo, hi, up, dn, atr = m.c, m.l, m.h, m.x("lvl_up"), m.x("lvl_dn"), m.atr
+    near = 0.25 * atr
+    return _sig((lo <= dn + near) & (c > dn + near), (hi >= up - near) & (c < up - near))
+
+
 # key: (name, what it does, function, family)
 CATALOG: dict[str, tuple[str, str, callable, str]] = {
     "orb": ("Opening range breakout", "Trade the break of the first 30 minutes' high or low", s_orb, "breakout"),
@@ -273,6 +293,8 @@ CATALOG: dict[str, tuple[str, str, callable, str]] = {
     "gap_fade": ("Gap fade", "At 10:00, fade a big opening gap that has started reversing", s_gap_fade, "clock"),
     "day_trend": ("Trend of the day", "After the first hour, join a day moving 1.5x its normal amount", s_day_trend, "trend"),
     "late_momentum": ("Power hour momentum", "Two hours before the close, join the day's direction", s_late_momentum, "clock"),
+    "level_break": ("Key level breakout", "Follow a break through a price the last 30 days turned at 3+ times", s_level_break, "breakout"),
+    "level_bounce": ("Key level bounce", "Buy a dip that holds a 30-day floor (sell a stall at a ceiling)", s_level_bounce, "reversion"),
     "squeeze": ("Volatility squeeze", "After a quiet stretch, follow the first big bar", s_squeeze, "breakout"),
 }
 
@@ -384,9 +406,9 @@ CLASSROOMS = [
     ("trend", "Trend Riders", "Ride moves that keep going", "stocks",
      ["ema_cross", "macd_cross", "trend_adx", "day_trend", "vwap_pullback", "rsi_momentum", "momentum"], "all"),
     ("reversion", "Mean Reverters", "Bet on stretched prices snapping back", "stocks",
-     ["vwap_reversion", "rsi_reversion", "bb_reversion", "mean_revert_ema", "gap_fade"], "all"),
+     ["vwap_reversion", "rsi_reversion", "bb_reversion", "mean_revert_ema", "gap_fade", "level_bounce"], "all"),
     ("breakout", "Breakout Hunters", "Catch the break of a level", "stocks",
-     ["orb", "donchian", "hod_break", "bb_breakout", "inside_bar", "squeeze"], "all"),
+     ["orb", "donchian", "hod_break", "bb_breakout", "inside_bar", "squeeze", "level_break"], "all"),
     ("flow", "Flow Readers", "Follow volume and buying pressure", "stocks",
      ["order_flow", "volume_spike", "vwap_cross", "opening_drive", "bb_breakout"], "all"),
     ("clock", "Clock Watchers", "Trade the best times of day", "stocks",
@@ -656,6 +678,9 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
             methods.append({"id": f"{mk}:{key}", "name": name, "what": what, "family": family, "market": mk,
                             "by": "Methods classroom", "study": ev["study"], "exam": ev["exam"]})
     report["methods"] = methods
+    from .scorecard import score as score_watchlist
+
+    report["scorecard"] = {mk: score_watchlist(d, mk) for mk, d in data.items()}
     _write(report)
     # 2. Research classrooms.
     state = _load_state()

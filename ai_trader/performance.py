@@ -45,7 +45,58 @@ def closes_from_fills(fills: list[dict]) -> list[dict]:
     return out
 
 
-def summarize(closes: list[dict], now: pd.Timestamp) -> dict:
+def _money(x: float) -> str:
+    return ("+" if x >= 0 else "−") + f"${abs(x):,.2f}"
+
+
+def _bucket(t: pd.Timestamp) -> str:
+    if t.tzinfo is not None:
+        t = t.tz_convert("America/New_York")
+    m = t.hour * 60 + t.minute
+    return "the first hour (to 11:30)" if m < 690 else "midday (11:30 to 2)" if m < 840 else "the last two hours"
+
+
+def weekly_review(rows: list[dict], crypto: bool = False) -> dict | None:
+    """The week's payoff: best day, one thing that worked, one thing to sharpen. Facts only."""
+    if len(rows) < 3:
+        return None
+    by_day: dict = defaultdict(float)
+    for c in rows:
+        by_day[c["time"].date()] += c["pnl"]
+    best_day = max(by_day, key=by_day.get)
+    groups: list[tuple[str, dict]] = []
+    def add(kind: str, key_fn):
+        g: dict = defaultdict(lambda: [0.0, 0, 0])
+        for c in rows:
+            k = key_fn(c)
+            g[k][0] += c["pnl"]; g[k][1] += 1; g[k][2] += c["pnl"] > 0
+        if len(g) > 1:
+            for k, (pnl, n, w) in g.items():
+                groups.append((kind, {"name": k, "pnl": pnl, "trades": n, "wins": w}))
+    add("symbol", lambda c: c["symbol"])
+    add("side", lambda c: "Buying (long)" if c["side"] == "long" else "Short selling")
+    if not crypto:
+        add("time", lambda c: _bucket(c["time"]))
+    usable = [(k, g) for k, g in groups if g["trades"] >= 2]
+    if not usable:
+        return None
+    k_good, good = max(usable, key=lambda x: x[1]["pnl"])
+    k_bad, bad = min(usable, key=lambda x: x[1]["pnl"])
+    def say(kind, g, well):
+        stat = f"{_money(g['pnl'])} over {g['trades']} trades, {g['wins']} won"
+        if kind == "symbol":
+            return f"{g['name']}: {stat}." + ("" if well else f" Its losses cost the most this week.")
+        if kind == "side":
+            return f"{g['name']}: {stat}."
+        return f"Trades closed in {g['name']}: {stat}."
+    return {
+        "best_day": {"date": str(best_day), "label": f"{best_day:%a %b} {best_day.day}", "pnl": round(by_day[best_day], 2)},
+        "well": say(k_good, good, True) if good["pnl"] > 0 else None,
+        "sharpen": say(k_bad, bad, False) if bad["pnl"] < 0 else None,
+    }
+
+
+def summarize(closes: list[dict], now: pd.Timestamp, crypto: bool = False) -> dict:
     """Top earners/losers per period and a cumulative profit curve over the last 30 days."""
     closes = sorted(closes, key=lambda c: c["time"])
     now = pd.Timestamp(now)
@@ -83,7 +134,9 @@ def summarize(closes: list[dict], now: pd.Timestamp) -> dict:
         if month_start <= c["time"] <= now:
             run += c["pnl"]
             curve.append([str(c["time"]), round(run, 2)])
-    return {"periods": periods, "curve": curve, "as_of": str(now)}
+    week_start = now.normalize() - pd.Timedelta(days=6)
+    review = weekly_review([c for c in closes if week_start <= c["time"] <= now], crypto)
+    return {"periods": periods, "curve": curve, "review": review, "as_of": str(now)}
 
 
 def demo_closes(trades) -> list[dict]:

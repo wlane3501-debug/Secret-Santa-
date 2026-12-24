@@ -267,7 +267,7 @@ class DeskRunner:
                 closes = demo_closes(self.desk.portfolio.trades)
                 now = self.clock if self.clock is not None else pd.Timestamp.now()
             source = "simulated demo trades"
-        out = clean({**summarize(closes, now), "source": source})
+        out = clean({**summarize(closes, now, crypto=self.cfg.crypto), "source": source})
         self._perf_cache = (_time.time(), out)
         return out
 

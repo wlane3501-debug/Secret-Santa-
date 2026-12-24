@@ -134,10 +134,45 @@ window.Academy = (() => {
       el("div", { class: "ac-grid" }, cards));
   }
 
+  // Watchlist scorecard: is each symbol worth the desk's time? Five factors from its own prices.
+  const FACT = [["room", "Room"], ["liquidity", "In/out"], ["direction", "Both ways"], ["steady", "Steady"], ["follow", "Follow-through"]];
+  let scMarket = null;
+  const lvlTxt = (l) => l ? `${l.price} (${l.touches} touches, ${l.away_pct > 0 ? "+" : ""}${l.away_pct}%)` : "—";
+  function scorecard() {
+    const sc = rep && rep.scorecard;
+    if (!sc) return null;
+    const mkts = Object.keys(sc).filter((k) => sc[k].length);
+    if (!mkts.length) return null;
+    if (!mkts.includes(scMarket)) scMarket = mkts[0];
+    const seg = mkts.length > 1 ? el("div", { class: "perf-tabs", role: "tablist", "aria-label": "Scorecard market" }, mkts.map((k) =>
+      el("button", { type: "button", role: "tab", "aria-selected": String(k === scMarket), class: k === scMarket ? "seg on" : "seg",
+        onclick: () => { scMarket = k; render(); } }, k === "crypto" ? "Crypto" : "Stocks"))) : null;
+    const rows = sc[scMarket];
+    const pip = (v) => el("span", { class: "sc-pip", title: `${v} of 10` },
+      el("span", { class: "sc-track" }, el("i", { class: v >= 7 ? "hi" : v <= 3 ? "lo" : "", style: `width:${v * 10}%` })), el("b", {}, String(v)));
+    return el("div", {},
+      el("div", { class: "card-head" }, el("h2", {}, "Watchlist scorecard"), seg),
+      el("p", { class: "muted small" }, "Every symbol the desk trades, scored 1–10 on five things from its last 60 days of prices: room to profit after costs, how easy it is to get in and out (compared with the rest of your list), whether trend days go both ways",
+        scMarket === "crypto" ? " (crypto is buy-only, so up days are what count)" : "", ", how steady its movement is, and how often a day follows through to its high or low. Key levels are prices it turned at again and again over the last 30 days."),
+      el("div", { class: "table-wrap" }, el("table", { class: "grid-table sc-table" },
+        el("thead", {}, el("tr", {}, ["Symbol", ...FACT.map((f) => f[1]), "Total", "Verdict", "Nearest floor", "Nearest ceiling"].map((h, i) =>
+          el("th", { class: i >= 1 && i <= 6 ? "r" : "" }, h)))),
+        el("tbody", {}, rows.map((r) => el("tr", { title: `Edge: ${r.edge}. Weakness: ${r.weakness}.` },
+          el("td", {}, el("b", {}, r.symbol), el("div", { class: "muted small" }, String(r.last))),
+          FACT.map(([k]) => el("td", { class: "r" }, pip(r.scores[k]))),
+          el("td", { class: "r num" }, el("b", {}, `${r.total}`), el("span", { class: "muted small" }, "/50")),
+          el("td", { class: "small" }, el("b", { class: r.total >= 36 ? "up" : r.total >= 27 ? "" : "down" }, r.verdict),
+            el("div", { class: "muted small" }, "Weakness: " + r.weakness)),
+          el("td", { class: "small num" }, lvlTxt(r.floor)),
+          el("td", { class: "small num" }, lvlTxt(r.ceiling))))))));
+  }
+
   function render() {
     fill($("ac-status"), statusLine());
     fill($("ac-picks"), picks());
     fill($("ac-board"), board());
+    const scBox = $("ac-score");
+    if (scBox) { const sc = scorecard(); scBox.hidden = !sc; fill(scBox, sc); }
     fill($("ac-classes"), classrooms());
   }
 

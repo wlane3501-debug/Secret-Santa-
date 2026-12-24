@@ -641,6 +641,18 @@ function perfBarsChart(box, rows) {
       el("div", { class: "pb-sym" }, r.symbol, el("span", { class: "pb-val " + tone(r.pnl) }, signedMoney(r.pnl)))))));
 }
 
+// The week's payoff, from the desk's own closed trades: facts, not pep talk.
+function perfReview(r) {
+  if (!r) return null;
+  return el("section", { class: "perf-section perf-review" },
+    el("h3", {}, "This week's review"),
+    el("div", { class: "perf-review-grid" },
+      el("div", { class: "perf-review-item" }, el("div", { class: "label" }, "Best day"),
+        el("b", { class: tone(r.best_day.pnl) }, signedMoney(r.best_day.pnl)), el("span", { class: "muted small" }, " " + r.best_day.label)),
+      r.well ? el("div", { class: "perf-review-item" }, el("div", { class: "label" }, "Worked"), el("span", { class: "small" }, r.well)) : null,
+      r.sharpen ? el("div", { class: "perf-review-item" }, el("div", { class: "label" }, "To sharpen"), el("span", { class: "small" }, r.sharpen)) : null));
+}
+
 function renderPerf() {
   const d = perfData, body = $("perf-body");
   if (!d) return;
@@ -659,6 +671,7 @@ function renderPerf() {
     totals,
     perfSection("Top earners", "earners", d),
     perfSection("Top losers", "losers", d),
+    perfReview(d.review),
     el("section", { class: "perf-section" },
       el("h3", {}, "Charts"),
       el("div", { class: "perf-chart-head" }, el("b", {}, "Profit by stock"), tabs),
