@@ -164,28 +164,28 @@ const Desk = (() => {
     if (w) {
       const cons = w.consensus || 0;
       fill($("callbox"),
-        el("div", { class: "call-head" }, el("div", {}, el("div", { class: "muted small" }, "Team consensus on " + w.symbol), el("div", { class: "call-v " + tone(cons) }, (cons > 0 ? "▲ Leaning buy" : cons < 0 ? "▼ Leaning sell" : "— Neutral"))),
+        el("div", { class: "call-head" }, el("div", {}, el("div", { class: "muted small" }, "What the team thinks of " + w.symbol), el("div", { class: "call-v " + tone(cons) }, (Math.abs(cons) >= 0.35 && (w.agreement || 0) >= 0.6 ? (cons > 0 ? "▲ Ready to buy" : "▼ Ready to sell") : cons > 0 ? "▲ Leaning buy" : cons < 0 ? "▼ Leaning sell" : "— No opinion"))),
           el("div", { class: "num call-n" }, num(cons))),
         el("div", { class: "gauge", role: "img", "aria-label": `consensus ${num(cons)} on a scale of minus one to plus one` },
           el("div", { class: "gauge-mid" }), el("div", { class: "gauge-dot " + tone(cons), style: `left:${50 + cons * 50}%` })),
-        el("div", { class: "muted small" }, `Agreement ${Math.round((w.agreement || 0) * 100)}% · market mood: ${w.regime || "—"} · needs ±0.35 and 60% agreement to trade`),
+        el("div", { class: "muted small" }, `${Math.round((w.agreement || 0) * 100)}% of the team agree · market mood: ${({ trending: "trending", ranging: "sideways", volatile: "jumpy", mixed: "mixed" })[w.regime] || "—"}. It trades only when the dot is well past the middle and at least 60% agree.`),
         el("table", { class: "grid-table compact" },
-          el("thead", {}, el("tr", {}, el("th", {}, "Analyst"), el("th", {}, "Call"), el("th", { class: "r" }, "Conf."), el("th", {}, "Why"))),
+          el("thead", {}, el("tr", {}, el("th", {}, "Hero"), el("th", {}, "Vote"), el("th", { class: "r" }, "How sure"), el("th", {}, "Why"))),
           el("tbody", {}, Object.entries(w.signals || {}).map(([k, s]) => el("tr", {},
-            el("td", {}, k.replace("_", " ")), el("td", {}, sigIcon(s.dir)), el("td", { class: "r num" }, Math.round((s.conf || 0) * 100) + "%"),
+            el("td", {}, k.replace("_", " ").replace(/^./, (c) => c.toUpperCase())), el("td", {}, sigIcon(s.dir)), el("td", { class: "r num" }, Math.round((s.conf || 0) * 100) + "%"),
             el("td", { class: "muted small why" }, s.why || ""))))));
     }
 
     // account panel
     fill($("acctbox"),
-      kv("Equity", money(st.equity)), kv("Today", el("span", { class: tone(st.day_pnl) }, arrow(st.day_pnl) + money(st.day_pnl) + " (" + pct(st.day_pnl_pct) + ")")),
+      kv("Balance", money(st.equity)), kv("Today", el("span", { class: tone(st.day_pnl) }, arrow(st.day_pnl) + money(st.day_pnl) + " (" + pct(st.day_pnl_pct) + ")")),
       kv("Since start", el("span", { class: tone(st.total_return_pct) }, pct(st.total_return_pct))),
-      kv("Drawdown", pct(-(st.drawdown_pct || 0))), kv("Trades today", `${st.trades_today} (${st.wins_today} won)`),
-      kv("Capital", st.status.capital === "live" ? "● Live" : "○ Paper / shadow"));
+      kv("Dip from best", pct(-(st.drawdown_pct || 0))), kv("Trades today", `${st.trades_today} (${st.wins_today} won)`),
+      kv("Money", st.status.capital === "live" ? (st.account === "live" ? "● Real" : "● Paper account") : "○ Shadow (writing down only)"));
 
     // watchlist table
     fill($("watch-table"), el("table", { class: "grid-table" },
-      el("thead", {}, el("tr", {}, ...["Symbol", "Last", "Chg", "High", "Low", "Volume", "Mood", "Team call"].map((h, i) => el("th", { class: i && i < 6 ? "r" : "" }, h)))),
+      el("thead", {}, el("tr", {}, ...["Symbol", "Price", "Today", "High", "Low", "Volume", "Mood", "Team vote"].map((h, i) => el("th", { class: i && i < 6 ? "r" : "" }, h)))),
       el("tbody", {}, wl.map((x) => el("tr", { class: x.symbol === selected ? "sel" : "", onclick: () => { selected = x.symbol; lastBarsKey = ""; renderTerminal(st); loadBars(true); } },
         el("td", {}, el("b", {}, x.symbol)), el("td", { class: "r num" }, num(x.last)), el("td", { class: "r num " + tone(x.chg_pct) }, arrow(x.chg_pct) + pct(x.chg_pct)),
         el("td", { class: "r num" }, num(x.high)), el("td", { class: "r num" }, num(x.low)), el("td", { class: "r num" }, (x.volume || 0).toLocaleString()),
@@ -194,25 +194,25 @@ const Desk = (() => {
     // positions + blotter
     const pos = st.positions || [];
     fill($("pos-table"), pos.length ? el("table", { class: "grid-table" },
-      el("thead", {}, el("tr", {}, ...["Symbol", "Side", "Qty", "Entry", "Mark", "Stop", "Target", "P&L", "R", "Book"].map((h, i) => el("th", { class: i > 1 && i < 9 ? "r" : "" }, h)))),
+      el("thead", {}, el("tr", {}, ...["Symbol", "Bet", "Shares", "Bought at", "Now", "Stop", "Target", "Profit", "× risk", "Book"].map((h, i) => el("th", { class: i > 1 && i < 9 ? "r" : "" }, h)))),
       el("tbody", {}, pos.map((p) => el("tr", {},
-        el("td", {}, el("b", {}, p.symbol)), el("td", {}, p.side === "long" ? "▲ Long" : "▼ Short"), el("td", { class: "r num" }, fmtQty(p.qty)),
+        el("td", {}, el("b", {}, p.symbol)), el("td", {}, p.side === "long" ? "▲ Up (long)" : "▼ Down (short)"), el("td", { class: "r num" }, fmtQty(p.qty)),
         el("td", { class: "r num" }, num(p.entry)), el("td", { class: "r num" }, num(p.mark)), el("td", { class: "r num" }, num(p.stop)), el("td", { class: "r num" }, num(p.target)),
-        el("td", { class: "r num " + tone(p.upnl) }, money(p.upnl)), el("td", { class: "r num" }, num(p.r)), el("td", {}, p.paper ? "Paper" : "Live"))))) :
-      el("p", { class: "muted empty" }, "No open positions. The team is flat."));
+        el("td", { class: "r num " + tone(p.upnl) }, money(p.upnl)), el("td", { class: "r num" }, num(p.r)), el("td", {}, p.paper ? "Written down" : "Placed"))))) :
+      el("p", { class: "muted empty" }, "Not holding anything right now."));
     const fills = (st.journal || []).filter((j) => /ENTRY|EXIT|VETO|OPERATOR/.test(j.event)).slice(0, 40);
     fill($("blotter"), fills.length ? el("table", { class: "grid-table" },
-      el("thead", {}, el("tr", {}, ...["Time", "Symbol", "Event", "Qty", "Price", "P&L", "Note"].map((h, i) => el("th", { class: i >= 3 && i <= 5 ? "r" : "" }, h)))),
+      el("thead", {}, el("tr", {}, ...["Time", "Symbol", "What", "Shares", "Price", "Profit", "Why"].map((h, i) => el("th", { class: i >= 3 && i <= 5 ? "r" : "" }, h)))),
       el("tbody", {}, fills.map((j) => el("tr", {},
         el("td", { class: "num muted" }, when(j.time, true)), el("td", {}, j.symbol), el("td", {}, eventLabel(j.event, j.qty)),
         el("td", { class: "r num" }, j.qty != null ? fmtQty(Math.abs(j.qty)) : ""), el("td", { class: "r num" }, j.price != null ? num(j.price) : ""),
         el("td", { class: "r num " + tone(j.net_pnl) }, j.net_pnl != null ? money(j.net_pnl) : ""),
-        el("td", { class: "muted small why" }, j.reason || j.why || j.action || ""))))) :
+        el("td", { class: "muted small why" }, j.reason ? plainExit(j.reason) : j.why ? plainWhy(j.why) : j.action || ""))))) :
       el("p", { class: "muted empty" }, "No orders yet today."));
     if (chart) chart.draw();
   }
   const fmtQty = (q) => Math.abs(q - Math.round(q)) < 1e-9 ? String(Math.round(q)) : q.toFixed(4);
-  const eventLabel = (e, q) => ({ ENTRY: q < 0 ? "▼ Sell short" : "▲ Buy", EXIT: "○ Close", "SHADOW ENTRY": "◌ Paper " + (q < 0 ? "short" : "buy"), "SHADOW EXIT": "◌ Paper exit", VETO: "✕ Vetoed", OPERATOR: "⚙ You" }[e] || e);
+  const eventLabel = (e, q) => ({ ENTRY: q < 0 ? "▼ Sell short" : "▲ Buy", EXIT: "○ Closed", "SHADOW ENTRY": "◌ Paper " + (q < 0 ? "short" : "buy"), "SHADOW EXIT": "◌ Paper exit", VETO: "✕ Vetoed", OPERATOR: "⚙ You" }[e] || e);
   function kv(k, v) { return el("div", { class: "kv" }, el("span", { class: "muted" }, k), el("span", { class: "num" }, v)); }
 
   async function loadBars(force) {

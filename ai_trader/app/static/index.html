@@ -33,7 +33,8 @@
     </div>
     <div class="topbar-right">
       <button class="view-btn" type="button" id="view-btn" aria-pressed="true" title="Show charts in 3D or flat">3D</button>
-      <button class="icon-btn" type="button" id="theme-btn" aria-label="Switch between dark and light theme">◐</button>
+      <button class="icon-btn" type="button" id="theme-btn" aria-label="Switch between dark and light theme" title="Dark or light">◐</button>
+      <button class="icon-btn help-btn" type="button" id="help-btn" aria-label="Help: how it works and what the words mean" title="Help">?</button>
       <span id="account-chip" class="chip">…</span>
       <span id="clock" class="muted small"></span>
     </div>
@@ -44,39 +45,36 @@
   <main>
     <section id="tab-home" class="tab" aria-labelledby="nav-home">
       <div class="card welcome" id="welcome" hidden>
-        <h2>Welcome to Hero HQ 👋</h2>
-        <ul>
-          <li><b>The top row are your analysts.</b> Each reads the market a different way and beams its call (▲ buy / ▼ sell) to Commander Aegis.</li>
-          <li><b>Bulwark guards the money.</b> Nothing trades without passing the shield, and the Arbiter only allows real capital once the team has proven itself on paper.</li>
-          <li><b>The gold vault is your account.</b> It cheers on wins. Tap any hero to meet them.</li>
-        </ul>
-        <button class="btn primary" type="button" id="welcome-ok">Let's go</button>
+        <h2>Welcome 👋</h2>
+        <p>Your AI desk trades by itself with paper money (nothing real at risk). This page shows how it's doing: the status, your balance, and the team at work.</p>
+        <p class="muted small">Tap the balance for winners and losers. Tap <b>?</b> at the top any time for what the words mean.</p>
+        <button class="btn primary" type="button" id="welcome-ok">Got it</button>
       </div>
 
       <div class="card status-card" id="status-card"></div>
 
-      <div class="card hq-card">
-        <div class="card-head"><h2>Hero HQ</h2>
-          <div class="hq-tools"><span class="weather" id="weather"></span>
-            <button class="btn tiny" type="button" id="hq-reset" hidden>Reset view</button>
-            <button class="btn tiny" type="button" id="hq-mode" aria-pressed="true">3D</button></div></div>
-        <div class="hq" id="hq"></div>
-        <p class="muted small hq-legend" id="hq-legend">Beams carry each hero's call to the Commander (▲ green buy, ▼ red sell, grey waiting). The hologram on the table shows live candles of the stock the team is watching. Gold pulses run to the vault when a trade goes through; teal orbs mean a hero's Gemini research has reported. Drag to look around, scroll or pinch to zoom, tap a hero to meet them.</p>
-        <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
-      </div>
-
       <button type="button" class="card equity-hero perf-open" aria-haspopup="dialog" aria-label="Account equity. Open top earners and losers">
-        <div class="label">Account equity</div>
+        <div class="label">Account balance</div>
         <div id="hero" class="hero">—</div>
         <div id="hero-sub" class="hero-sub"></div>
-        <div class="perf-hint">Top earners &amp; losers ›</div>
+        <div class="perf-hint">Winners, losers &amp; this week's review ›</div>
       </button>
 
       <div class="kpi-grid" id="kpis"></div>
 
+      <div class="card hq-card">
+        <div class="card-head"><h2>The team at work</h2>
+          <div class="hq-tools"><span class="weather" id="weather"></span>
+            <button class="btn tiny" type="button" id="hq-reset" hidden>Reset view</button>
+            <button class="btn tiny" type="button" id="hq-mode" aria-pressed="true">3D</button></div></div>
+        <div class="hq" id="hq"></div>
+        <details class="hq-help"><summary>What am I looking at?</summary><p class="muted small hq-legend" id="hq-legend">Beams carry each hero's call to the Commander (▲ green buy, ▼ red sell, grey waiting). The hologram on the table shows live candles of the stock the team is watching. Gold pulses run to the vault when a trade goes through; teal orbs mean a hero's Gemini research has reported. Drag to look around, scroll or pinch to zoom, tap a hero to meet them.</p></details>
+        <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
+      </div>
+
       <div class="card">
         <div class="card-head">
-          <h2>Equity</h2>
+          <h2>Balance over time</h2>
           <span class="muted small" id="chart-caption"></span>
         </div>
         <div class="chart" id="equity-chart"></div>
@@ -86,7 +84,7 @@
       <div class="card">
         <h2>Controls</h2>
         <div class="controls" id="controls"></div>
-        <p class="muted small note">Controls on this phone can only lower risk. Whether real money is used is decided by the performance monitor once the desk has proven an edge.</p>
+        <p class="muted small note">These buttons can only make things safer. You can't accidentally risk real money from here.</p>
       </div>
     </section>
 
@@ -104,20 +102,20 @@
             </fieldset>
           </div>
           <div class="candles-box" id="candles"></div>
-          <p class="muted small chart-help">5-minute candles. ▲ blue = entry, ▼ green/red = exit at a profit/loss (faded = paper trade). Lines: blue entry, red dashed stop, green dashed target. Drag to scroll through time, scroll or pinch to zoom, right-drag (or Shift-drag) to turn the chart, double-click to reset. The 3D button at the top switches every chart between 3D and flat.</p>
+          <details class="hq-help"><summary>How to read this chart</summary><p class="muted small chart-help">Each candle is 5 minutes: green closed higher, red lower. ▲ blue marks where the desk got in, ▼ green or red where it got out with a profit or a loss (faded = written down only). Lines while a trade is open: blue is where it got in, red dashed is its stop, green dashed its target. Drag to move through time, scroll or pinch to zoom, right-drag (or Shift-drag) to turn it, double-click to reset. The 3D button at the top switches charts between 3D and flat.</p></details>
           <details class="table-view" id="bars-table"><summary>View the last 20 bars as a table</summary><div></div></details>
         </div>
         <div class="card call-card" id="callbox"></div>
-        <div class="card acct-card"><div class="acct-head"><h2>Account</h2><button type="button" class="link-btn perf-open">Top earners &amp; losers ›</button></div><div id="acctbox"></div></div>
-        <div class="card watch-card"><h2>Watchlist</h2><div id="watch-table" class="table-wrap"></div></div>
-        <div class="card pos-card"><h2>Open positions</h2><div id="pos-table" class="table-wrap"></div></div>
-        <div class="card blot-card"><h2>Order blotter</h2><div id="blotter" class="table-wrap"></div></div>
+        <div class="card acct-card"><div class="acct-head"><h2>Account</h2><button type="button" class="link-btn perf-open">Winners &amp; losers ›</button></div><div id="acctbox"></div></div>
+        <div class="card watch-card"><h2>Stocks it watches</h2><div id="watch-table" class="table-wrap"></div></div>
+        <div class="card pos-card"><h2>Holding now</h2><div id="pos-table" class="table-wrap"></div></div>
+        <div class="card blot-card"><h2>Recent orders</h2><div id="blotter" class="table-wrap"></div></div>
       </div>
     </section>
 
     <section id="tab-lab" class="tab" hidden aria-labelledby="nav-lab">
-      <h1>Proving Ground</h1>
-      <p class="lead muted">Every method the team knows gets its own account at each amount, and they compete over 90 days. Pick an amount to see how its contest is going.</p>
+      <h1>Tests</h1>
+      <p class="lead muted">Two ways the desk checks itself: every night it tries small changes on months of real prices, and its methods race each other over 90 days at $100 to $1,000.</p>
       <div class="card"><div class="card-head"><h2>Overnight testing on real prices</h2><span class="muted small" id="night-when"></span></div>
         <p class="muted small">Every night and weekend the PC replays the last few months of real 5-minute prices and tries one change at a time against the current settings, on the older half and the newer half separately. A change only counts as <b>better</b> when it wins in both halves; winning in one is usually luck. Nothing changes on the desks by itself: ask to adopt a winner.</p>
         <div id="night"></div></div>
@@ -140,7 +138,7 @@
 
     <section id="tab-academy" class="tab" hidden aria-labelledby="nav-academy">
       <h1>Academy</h1>
-      <p class="lead muted">Classrooms of AI students test every day-trading method on months of real prices, and invent their own. Students only ever study the older months. The Master Scorer grades every method on the newer months, which no student has seen, and recommends what to use.</p>
+      <p class="lead muted">AI students test every day-trading method on months of real prices and invent new ones. They learn on older months; the Master Scorer grades them on newer months they've never seen, then tells you what's worth using.</p>
       <div class="card"><div class="card-head"><h2>Session</h2><button class="btn primary" type="button" id="ac-run">Start a class session now</button></div>
         <div id="ac-status"></div></div>
       <div class="card"><h2>Master Scorer's picks</h2><div id="ac-picks"></div></div>
@@ -177,39 +175,96 @@
 
     <section id="tab-activity" class="tab" hidden aria-labelledby="nav-activity">
       <h1>Activity</h1>
-      <ul class="feed" id="feed"></ul>
+      <p class="lead muted">Every trade the desk made, newest first, grouped by day.</p>
+      <div class="perf-tabs feed-filter" id="feed-filter" role="tablist" aria-label="Show">
+        <button type="button" role="tab" class="seg on" data-f="all" aria-selected="true">Everything</button>
+        <button type="button" role="tab" class="seg" data-f="closed" aria-selected="false">Finished</button>
+        <button type="button" role="tab" class="seg" data-f="wins" aria-selected="false">Wins</button>
+        <button type="button" role="tab" class="seg" data-f="losses" aria-selected="false">Losses</button>
+      </div>
+      <div id="feed"></div>
     </section>
 
     <section id="tab-backtest" class="tab" hidden aria-labelledby="nav-backtest">
-      <h1>Backtest</h1>
+      <h1>Practice run</h1>
+      <p class="lead muted">Watch the desk trade a made-up market in a few seconds. Good for seeing how it behaves; it says nothing about what it would earn on real stocks (the Academy and Tests use real prices).</p>
       <form class="card" id="bt-form">
-        <label class="field">Trading days <output id="o-days">60</output>
+        <label class="field">How many trading days <output id="o-days">60</output>
           <input type="range" name="days" min="5" max="250" value="60" step="5"></label>
-        <label class="field">Symbols <output id="o-symbols">3</output>
+        <label class="field">How many stocks <output id="o-symbols">3</output>
           <input type="range" name="symbols" min="1" max="5" value="3"></label>
-        <label class="field">Market trend strength <output id="o-trend_strength">1.0</output>
+        <label class="field">How easy the market is <output id="o-trend_strength">1.0</output>
           <input type="range" name="trend_strength" min="0" max="5" value="1" step="0.5"></label>
-        <label class="field">Random seed <output id="o-seed">0</output>
-          <input type="range" name="seed" min="0" max="50" value="0"></label>
-        <label class="switch"><input type="checkbox" name="monitor" checked><span>Performance monitor on</span></label>
-        <button class="btn primary" type="submit" id="bt-run">Run backtest</button>
-        <p class="muted small note">Runs on a simulated market. Trend strength 0–1 is realistic (little or no edge); 3+ is unrealistically easy. It shows how the desk behaves, not what it would earn on real stocks.</p>
+        <p class="muted small note">0–1 is like a real market (hard). 3 or more is unrealistically easy.</p>
+        <details class="advanced"><summary>Advanced</summary>
+          <label class="field">Market number (each makes a different made-up market) <output id="o-seed">0</output>
+            <input type="range" name="seed" min="0" max="50" value="0"></label>
+          <label class="switch"><input type="checkbox" name="monitor" checked><span>Performance monitor on</span></label>
+        </details>
+        <button class="btn primary" type="submit" id="bt-run">Start the practice run</button>
       </form>
       <div id="bt-result"></div>
     </section>
   </main>
 
   <nav class="tabbar" aria-label="Sections">
-    <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>HQ</button>
+    <span class="nav-group">Trading</span>
+    <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>Home</button>
     <button id="nav-desk" data-tab="desk"><span class="ico" aria-hidden="true">▥</span>Desk<span class="badge" id="pos-badge" hidden></span></button>
-    <button id="nav-lab" data-tab="lab"><span class="ico" aria-hidden="true">⚗</span>Lab</button>
-    <button id="nav-academy" data-tab="academy"><span class="ico" aria-hidden="true">🎓</span>Academy</button>
-    <button id="nav-consumer" data-tab="consumer"><span class="ico" aria-hidden="true">🛒</span>Consumer</button>
-    <button id="nav-housing" data-tab="housing"><span class="ico" aria-hidden="true">⌂</span>Housing</button>
-    <button id="nav-agents" data-tab="agents"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>
     <button id="nav-activity" data-tab="activity"><span class="ico" aria-hidden="true">≡</span>Activity</button>
-    <button id="nav-backtest" data-tab="backtest"><span class="ico" aria-hidden="true">↻</span>Test</button>
+    <span class="nav-group">Research</span>
+    <button id="nav-academy" data-tab="academy"><span class="ico" aria-hidden="true">🎓</span>Academy</button>
+    <button id="nav-lab" data-tab="lab" class="secondary"><span class="ico" aria-hidden="true">⚗</span>Tests</button>
+    <button id="nav-backtest" data-tab="backtest" class="secondary"><span class="ico" aria-hidden="true">↻</span>Practice run</button>
+    <span class="nav-group">The world</span>
+    <button id="nav-consumer" data-tab="consumer" class="secondary"><span class="ico" aria-hidden="true">🛒</span>Spending</button>
+    <button id="nav-housing" data-tab="housing" class="secondary"><span class="ico" aria-hidden="true">⌂</span>Housing</button>
+    <span class="nav-group">The team</span>
+    <button id="nav-agents" data-tab="agents" class="secondary"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>
+    <button id="nav-more" type="button" class="more-btn" aria-haspopup="dialog"><span class="ico" aria-hidden="true">☰</span>More</button>
   </nav>
+
+  <dialog id="more-sheet" class="sheet more-sheet" aria-labelledby="more-title">
+    <form method="dialog">
+      <div class="perf-top"><h2 id="more-title">More</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
+      <div class="more-list">
+        <button type="button" data-go="lab"><span class="ico" aria-hidden="true">⚗</span><span><b>Tests</b><span class="muted small">90-day contests and the overnight tests on real prices</span></span></button>
+        <button type="button" data-go="backtest"><span class="ico" aria-hidden="true">↻</span><span><b>Practice run</b><span class="muted small">Watch the desk trade a made-up market</span></span></button>
+        <button type="button" data-go="consumer"><span class="ico" aria-hidden="true">🛒</span><span><b>Spending</b><span class="muted small">What people are buying, and which stocks it touches</span></span></button>
+        <button type="button" data-go="housing"><span class="ico" aria-hidden="true">⌂</span><span><b>Housing</b><span class="muted small">Home prices, mortgage rates and building</span></span></button>
+        <button type="button" data-go="agents"><span class="ico" aria-hidden="true">⬡</span><span><b>Heroes</b><span class="muted small">Meet the AI team and see how each is doing</span></span></button>
+        <button type="button" data-help><span class="ico" aria-hidden="true">?</span><span><b>Help and word list</b><span class="muted small">What every term on these screens means</span></span></button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="help-sheet" class="sheet help-sheet" aria-labelledby="help-title">
+    <form method="dialog">
+      <div class="perf-top"><h2 id="help-title">How it works</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
+      <p>The desk trades by itself. A team of AI "heroes" each read the market a different way and vote. A trade only happens when enough of them agree <i>and</i> the risk guard approves it. Every trade has a stop (the most it can lose) and a target (where it takes profit), and it's out of everything by the close.</p>
+      <p><b>You don't need to do anything.</b> Check Home to see how it's doing. The buttons under <i>Controls</i> can only make it safer: pause new trades or close everything.</p>
+      <h3>Words you'll see</h3>
+      <dl class="glossary">
+        <dt>Paper money</dt><dd>Pretend money in a real account with real prices. Nothing real is at risk.</dd>
+        <dt>Shadow mode</dt><dd>The desk keeps deciding but only writes its trades down instead of placing them.</dd>
+        <dt>Long / buy</dt><dd>Making money if the price goes up.</dd>
+        <dt>Short / sell short</dt><dd>Making money if the price goes down.</dd>
+        <dt>Stop</dt><dd>The price where a losing trade is closed automatically, so a loss stays small.</dd>
+        <dt>Target</dt><dd>The price where a winning trade takes its profit.</dd>
+        <dt>Risk (R)</dt><dd>What a trade stood to lose at its stop. "+2R" means it made twice what it risked; "−1R" means it lost what it risked.</dd>
+        <dt>Dip from best</dt><dd>How far the account is below its highest point so far.</dd>
+        <dt>Costs</dt><dd>What trading costs: the gap between buy and sell prices, plus fees on crypto.</dd>
+        <dt>Team agreement</dt><dd>How strongly the heroes agree on a trade. They need about 60% before anything happens.</dd>
+        <dt>Market mood</dt><dd>Trending (moving steadily one way), ranging (bouncing in a band), volatile (jumpy) or mixed.</dd>
+        <dt>VWAP</dt><dd>The day's average price, weighted by how much traded. Big traders watch it.</dd>
+        <dt>EMA 9 / 21</dt><dd>Smoothed average prices over the last 9 and 21 bars (45 and 105 minutes).</dd>
+        <dt>Candle</dt><dd>One bar on the chart: 5 minutes of prices. Green closed higher than it opened, red lower.</dd>
+        <dt>Study and exam months</dt><dd>The Academy learns on older months and is graded on newer ones it has never seen, so a method can't pass by memorising the past.</dd>
+        <dt>Score</dt><dd>How sure we can be a result isn't luck. Above 2 is hard to get by luck; near 0 means no real edge.</dd>
+      </dl>
+      <button class="btn" value="close">Got it</button>
+    </form>
+  </dialog>
 
   <div id="login" class="login" hidden>
     <form class="card login-card" id="login-form">

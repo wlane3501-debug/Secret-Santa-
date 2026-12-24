@@ -102,9 +102,12 @@ $("login-form").addEventListener("submit", (ev) => {
 function setTab(name) {
   tab = name;
   sessionStorage.setItem("tab", name);
-  for (const b of document.querySelectorAll(".tabbar button")) {
+  for (const b of document.querySelectorAll(".tabbar button[data-tab]")) {
     if (b.dataset.tab === name) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
   }
+  // On a phone the less-used screens live under "More": light it up while one of them is open.
+  const secondary = !!document.querySelector(`.tabbar button.secondary[data-tab="${name}"]`);
+  $("nav-more").classList.toggle("on", secondary);
   for (const sec of document.querySelectorAll(".tab")) sec.hidden = sec.id !== "tab-" + name;
   lastCurveKey = "";
   if (state) render(state);
@@ -115,7 +118,12 @@ function setTab(name) {
   if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
 }
-for (const b of document.querySelectorAll(".tabbar button")) b.addEventListener("click", () => setTab(b.dataset.tab));
+for (const b of document.querySelectorAll(".tabbar button[data-tab]")) b.addEventListener("click", () => setTab(b.dataset.tab));
+$("nav-more").addEventListener("click", () => $("more-sheet").showModal());
+for (const b of document.querySelectorAll("#more-sheet [data-go]")) b.addEventListener("click", () => { $("more-sheet").close(); setTab(b.dataset.go); });
+const openHelp = () => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); $("help-sheet").showModal(); };
+$("help-btn").addEventListener("click", openHelp);
+document.querySelector("#more-sheet [data-help]").addEventListener("click", openHelp);
 
 // ---------- polling ----------
 async function refresh() {
@@ -153,6 +161,39 @@ function render(st) {
   else if (tab === "activity") renderActivity(st);
 }
 
+// ---------- plain-English helpers ----------
+// One sentence that answers "how's it going?"
+function glance(st) {
+  const n = st.positions.length, t = st.trades_today;
+  const day = st.day_pnl > 0 ? `Up ${money(st.day_pnl)} today` : st.day_pnl < 0 ? `Down ${money(-st.day_pnl)} today` : "No gain or loss today";
+  const trades = t ? `, ${t} trade${t === 1 ? "" : "s"} finished (${st.wins_today} won)` : ", no trades finished yet";
+  const hold = n ? ` Holding ${n} position${n === 1 ? "" : "s"}: ${st.positions.map((p) => p.symbol).join(", ")}.` : " Not holding anything right now.";
+  return day + trades + "." + hold;
+}
+// The performance monitor speaks statistics; say what it means.
+function plainReason(r) {
+  const m = /t\s*=\s*(-?[\d.]+)/.exec(r || "");
+  if (!m) return r;
+  const t = parseFloat(m[1]);
+  return t >= 2 ? "Its results so far are strong enough that they're unlikely to be luck."
+    : t > 0 ? "Its results so far lean positive but aren't proven yet."
+    : "Its results so far aren't positive, so it stays careful.";
+}
+const EXIT_WHY = { stop: "Hit its stop (loss kept small)", target: "Hit its profit target", "end of day flat": "Closed at the end of the day",
+  "trailing stop": "Trailing stop locked in the move", "time stop": "Closed: it wasn't going anywhere", flatten: "You closed it", "signal flip": "The team changed its mind" };
+function plainExit(reason, r) {
+  const base = EXIT_WHY[reason] || (reason ? reason[0].toUpperCase() + reason.slice(1) : "Closed");
+  if (r == null) return base;
+  return `${base} · ${r >= 0 ? "made" : "lost"} ${Math.abs(r).toFixed(1)}× what it risked`;
+}
+// "trending consensus, conviction 0.60" -> "The team agreed (60% sure) in a trending market"
+function plainWhy(why) {
+  const m = /(\w+) consensus, conviction ([\d.]+)/.exec(why || "");
+  if (!m) return why;
+  const mood = { trending: "a trending market", ranging: "a sideways market", volatile: "a jumpy market", mixed: "a mixed market" }[m[1]] || m[1] + " market";
+  return `The team agreed (${Math.round(parseFloat(m[2]) * 100)}% sure) in ${mood}`;
+}
+
 // ---------- render: home ----------
 function renderHome(st) {
   if (hqMode === "3d") {
@@ -175,12 +216,13 @@ function renderHome(st) {
   for (const [sym, q] of Object.entries(st.status.hands_off || {}))
     flags.push(el("span", { class: "flag neutral" }, `✋ ${sym}: ${q} shares already held outside this desk, so it won't trade ${sym}`));
   for (const e of st.status.order_errors || []) flags.push(el("span", { class: "flag" }, "⚠ Order rejected · " + e));
-  fill(sc, 
+  fill(sc,
     el("div", { class: "pill " + (live ? "live" : "paper") },
       el("span", { class: "dot " + (live ? "good" : "paper"), "aria-hidden": "true" }),
-      live ? ({ live: "Trading real money", paper: "Trading the paper account", demo: "Trading (simulated money)" })[st.account]
-           : "Shadow mode · no capital at risk"),
-    el("div", { class: "muted small" }, st.status.capital_reason),
+      live ? ({ live: "Trading real money", paper: "Trading with paper money", demo: "Trading pretend money (demo)" })[st.account]
+           : "Shadow mode: writing trades down, not placing them"),
+    el("p", { class: "glance" }, glance(st)),
+    st.status.capital_reason ? el("div", { class: "muted small", title: st.status.capital_reason }, plainReason(st.status.capital_reason)) : null,
     st.status.phase ? el("div", { class: "phase " + st.status.phase.name },
       ({ learning: "👀 ", trading: "▶ ", closing: "⏳ ", closed: "🌙 " })[st.status.phase.name] + st.status.phase.text) : null,
     st.status.symbols ? el("div", { class: "muted small" }, `Watching ${st.status.symbols} stocks · up to ${st.status.max_positions} held at once`) : null,
@@ -196,11 +238,10 @@ function renderHome(st) {
   const kpi = (label, value, sub, cls) => el("div", { class: "kpi" },
     el("div", { class: "label" }, label), el("div", { class: "v " + (cls || "") }, value), el("div", { class: "s" }, sub));
   fill($("kpis"), 
-    kpi("Total return", pct(st.total_return_pct), "since start", tone(st.total_return_pct)),
-    kpi("Drawdown", pct(-st.drawdown_pct), "from peak", st.drawdown_pct > 0 ? "down" : ""),
-    kpi("Profit per $1 costs", st.profit_per_cost == null ? "—" : num(st.profit_per_cost) + "×",
-      money(st.costs) + " paid in costs", tone(st.profit_per_cost)),
-    kpi("Trades today", String(st.trades_today), st.trades_today ? st.wins_today + " won" : st.paper_trades_total + " paper trades total"),
+    kpi("Since the start", pct(st.total_return_pct), "whole account", tone(st.total_return_pct)),
+    kpi("Dip from best", pct(-st.drawdown_pct), "below its highest point", st.drawdown_pct > 0 ? "down" : ""),
+    kpi("Trading costs", money(st.costs), "price gaps and fees, all time"),
+    kpi("Trades today", String(st.trades_today), st.trades_today ? st.wins_today + " won" : "none finished yet"),
   );
 
   const key = st.equity_curve.length + ":" + (st.equity_curve.at(-1) || []).join();
@@ -457,34 +498,56 @@ function renderTeam(st) {
 // ---------- render: activity ----------
 function describe(e) {
   const paper = e.event.startsWith("SHADOW");
-  const tag = paper ? " (paper)" : "";
+  const tag = paper ? " (written down only)" : "";
   if (e.event.endsWith("ENTRY")) {
     const long = e.qty > 0;
-    return { ico: long ? "↗" : "↘", title: `${long ? "Bought" : "Shorted"} ${Math.abs(e.qty)} ${e.symbol} @ ${Number(e.price).toFixed(2)}${tag}`, why: e.why };
+    return { kind: "entry", ico: long ? "↗" : "↘", title: `${long ? "Bought" : "Sold short"} ${Math.abs(e.qty)} ${e.symbol} at $${Number(e.price).toFixed(2)}${tag}`, why: plainWhy(e.why) };
   }
   if (e.event.endsWith("EXIT")) {
-    return { ico: e.net_pnl > 0 ? "✓" : "✕", title: `Closed ${e.symbol}${tag}`, why: `${e.reason} · ${e.r >= 0 ? "+" : MINUS}${Math.abs(e.r)}R`, amt: e.net_pnl };
+    return { kind: "exit", ico: e.net_pnl > 0 ? "✓" : "✕", title: `${e.net_pnl > 0 ? "Won" : "Lost"} on ${e.symbol}${tag}`, why: plainExit(e.reason, e.r), amt: e.net_pnl };
   }
-  if (e.event === "VETO") return { ico: "⛔", title: `Claude vetoed ${e.symbol}`, why: e.why };
+  if (e.event === "VETO") return { kind: "other", ico: "⛔", title: `Research advisor blocked ${e.symbol}`, why: e.why };
   if (e.event === "OPERATOR") {
     const names = { pause: "You paused new trades", resume: "You resumed trading", paper: "You switched to shadow mode",
       allow_live: "You handed capital decisions back to the monitor", flatten: `You closed all positions (${e.closed})` };
-    return { ico: "⚙", title: names[e.action] || e.action };
+    return { kind: "other", ico: "⚙", title: names[e.action] || e.action };
   }
-  return { ico: "•", title: e.event + " " + e.symbol };
+  return { kind: "other", ico: "•", title: e.event + " " + e.symbol };
 }
+let feedFilter = "all", feedShown = 40;
+for (const b of document.querySelectorAll("#feed-filter button")) b.addEventListener("click", () => {
+  feedFilter = b.dataset.f; feedShown = 40;
+  for (const o of document.querySelectorAll("#feed-filter button")) { o.classList.toggle("on", o === b); o.setAttribute("aria-selected", String(o === b)); }
+  if (state) renderActivity(state);
+});
+const dayLabel = (iso) => new Date(String(iso).replace(" ", "T")).toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" });
 function renderActivity(st) {
   const feed = $("feed");
-  if (!st.journal.length) { fill(feed, el("li", {}, el("span"), el("span", { class: "muted" }, "No activity yet."))); return; }
-  fill(feed, ...st.journal.map((e) => {
-    const d = describe(e);
-    return el("li", {},
-      el("div", { class: "ev-ico", "aria-hidden": "true" }, d.ico),
-      el("div", {}, el("div", { class: "ev-title" }, d.title), d.why ? el("div", { class: "ev-why" }, d.why) : null),
-      el("div", { style: "text-align:right" },
-        d.amt != null ? el("div", { class: "ev-amt " + tone(d.amt) }, signedMoney(d.amt)) : null,
-        el("div", { class: "ev-time" }, when(e.time))));
-  }));
+  let rows = st.journal.map((e) => ({ e, d: describe(e) }));
+  if (feedFilter !== "all") rows = rows.filter(({ d }) => d.kind === "exit" && (feedFilter === "closed" || (feedFilter === "wins" ? d.amt > 0 : d.amt <= 0)));
+  if (!rows.length) { fill(feed, el("p", { class: "muted card" }, st.journal.length ? "Nothing matches this filter yet." : "No activity yet. Trades show up here as they happen.")); return; }
+  const total = rows.length;
+  rows = rows.slice(0, feedShown);
+  const days = [];
+  for (const r of rows) {
+    const k = String(r.e.time).slice(0, 10);
+    if (!days.length || days.at(-1).k !== k) days.push({ k, rows: [] });
+    days.at(-1).rows.push(r);
+  }
+  fill(feed, days.map((g) => {
+    const closed = g.rows.filter((r) => r.d.kind === "exit");
+    const pnl = closed.reduce((a, r) => a + r.d.amt, 0);
+    return el("section", { class: "feed-day" },
+      el("div", { class: "feed-day-head" }, el("b", {}, dayLabel(g.rows[0].e.time)),
+        closed.length ? el("span", { class: "small" }, `${closed.length} finished · `, el("b", { class: tone(pnl) }, signedMoney(pnl))) : null),
+      el("ul", { class: "feed" }, g.rows.map(({ e, d }) => el("li", { class: "ev-" + d.kind },
+        el("div", { class: "ev-ico", "aria-hidden": "true" }, d.ico),
+        el("div", {}, el("div", { class: "ev-title" }, d.title), d.why ? el("div", { class: "ev-why" }, d.why) : null),
+        el("div", { style: "text-align:right" },
+          d.amt != null ? el("div", { class: "ev-amt " + tone(d.amt) }, signedMoney(d.amt)) : null,
+          el("div", { class: "ev-time" }, when(e.time)))))));
+  }), total > feedShown ? el("button", { type: "button", class: "btn feed-more", onclick: () => { feedShown += 60; renderActivity(st); } },
+    `Show more (${total - feedShown} older)`) : null);
 }
 
 // ---------- backtest ----------
