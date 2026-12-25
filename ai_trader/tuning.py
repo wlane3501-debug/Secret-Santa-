@@ -41,6 +41,15 @@ SETUPS: dict[str, dict] = {
     "calm_all_long": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND, **LONG_ONLY},
     "calm_all_0.75R": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND,
                        "strategy.target_atr": 2.25, "risk.min_reward_risk": 0.7},
+    "calm_3pos_picky": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3},
+    "calm_3pos_1.5R": {**CALM_EXITS, "risk.max_open_positions": 3, "strategy.target_atr": 4.5, "risk.min_reward_risk": 1.4},
+    "calm_3pos_picky_1.5R": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3, "strategy.target_atr": 4.5,
+                             "risk.min_reward_risk": 1.4},
+    "calm_all_3pos": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND, "risk.max_open_positions": 3},
+    "calm_2pos_picky": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 2},
+    "calm_3pos_picky_1trade": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3, "risk.max_trades_per_day": 1},
+    "calm_3pos_picky_2trade": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3, "risk.max_trades_per_day": 2},
+    "picky_3pos_oldexits": {**PICKY, "risk.max_open_positions": 3},
 }
 
 
