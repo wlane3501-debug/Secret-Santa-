@@ -171,3 +171,67 @@ def run(data: dict | None = None) -> dict:
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
     return report
+
+
+# ---- what did the winning entries have in common? ------------------------------------------
+
+FACTORS = {
+    "with VWAP (ATRs)": lambda r, d: d * r["vwap_dev"],
+    "with the day's move (z)": lambda r, d: d * r["day_z"],
+    "RSI in our direction": lambda r, d: r["rsi"] if d > 0 else 100 - r["rsi"],
+    "trend strength (ADX)": lambda r, d: r["adx"],
+    "volatility vs normal": lambda r, d: r["vol_ratio"],
+    "volume vs normal": lambda r, d: r["rel_volume"],
+    "band position (ours)": lambda r, d: r["bb_pos"] if d > 0 else 1 - r["bb_pos"],
+    "momentum (ours)": lambda r, d: d * r["roc"],
+    "order flow (ours)": lambda r, d: d * r["flow"],
+    "above long trend (ours)": lambda r, d: d * (r["close"] / r["ema_trend"] - 1) * 100,
+    "fast vs slow average (ours)": lambda r, d: d * (r["ema_fast"] / r["ema_slow"] - 1) * 100,
+    "minutes after 9:30": lambda r, d: 5 * (r["bar_of_day"] + 1),
+}
+
+
+def entry_table(trades: pd.DataFrame, feats: dict[str, pd.DataFrame], journal: list[dict]) -> pd.DataFrame:
+    why = {(j["symbol"], j["time"]): j.get("why", "") for j in journal if j.get("event", "").endswith("ENTRY")}
+    rows = []
+    for t in trades.itertuples():
+        f = feats[t.symbol]
+        i = f.index.get_loc(t.entry_time) - 1
+        if i < 0:
+            continue
+        r, d = f.iloc[i], t.direction
+        row = {k: fn(r, d) for k, fn in FACTORS.items()}
+        w = why.get((t.symbol, str(t.entry_time)), "")
+        row["regime"] = w.split(" consensus")[0] if " consensus" in w else "?"
+        try:
+            row["conviction"] = float(w.split("conviction ")[1].split()[0].rstrip(","))
+        except (IndexError, ValueError):
+            row["conviction"] = float("nan")
+        row.update(side="buy" if d > 0 else "short", r=t.r_multiple, win=t.net_pnl > 0, day=pd.Timestamp(t.entry_time).normalize())
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def entry_factors(data: dict, changes: dict | None = None) -> dict:
+    """Quintiles of each factor at the moment of entry, win rate and average R in each half."""
+    from .tuning import CALM_EXITS
+    cfg = nightly.apply(nightly.market_config("stocks"), changes if changes is not None else CALM_EXITS)
+    res = run_backtest(data, cfg)
+    feats = {s: compute_features(df, cfg.strategy.opening_range_bars) for s, df in data.items()}
+    tab = entry_table(res.trades, feats, res.journal)
+    days = sorted(tab.day.unique())
+    tab["half"] = (tab.day >= days[len(days) // 2]).map({False: "h1", True: "h2"})
+    out = {}
+    for k in [*FACTORS, "conviction"]:
+        tab["q"] = pd.qcut(tab[k].rank(method="first"), 5, labels=["lowest", "low", "mid", "high", "highest"])
+        g = tab.groupby(["q", "half"], observed=True).agg(n=("r", "size"), win=("win", "mean"), avg_r=("r", "mean"),
+                                                          lo=(k, "min"), hi=(k, "max"))
+        out[k] = {f"{q} [{g.loc[q].lo.min():.2f}..{g.loc[q].hi.max():.2f}]":
+                  {h: f"{100 * g.loc[(q, h)].win:.0f}% won, {g.loc[(q, h)].avg_r:+.2f}R ({int(g.loc[(q, h)].n)})"
+                   for h in ("h1", "h2") if (q, h) in g.index}
+                  for q in g.index.get_level_values(0).unique()}
+    for k in ("regime", "side"):
+        g = tab.groupby([k, "half"]).agg(n=("r", "size"), win=("win", "mean"), avg_r=("r", "mean"))
+        out[k] = {f"{a} {h}": f"{100 * x.win:.0f}% won, {x.avg_r:+.2f}R ({int(x.n)})" for (a, h), x in g.iterrows()}
+    (nightly.LAB_DIR / "entry_factors.json").write_text(json.dumps(out, indent=1), encoding="utf-8")
+    return out
