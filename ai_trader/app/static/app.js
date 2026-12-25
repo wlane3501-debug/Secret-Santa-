@@ -161,11 +161,32 @@ function render(st) {
   else if (tab === "activity") renderActivity(st);
 }
 
+// ---------- each desk's own money ----------
+// Both desks trade one paper account, so the balance mixes them. Each desk reports its own
+// result (/api/result) and the other desk's comes along with /api/peer.
+const Results = { mine: null, other: null, otherMarket: null, at: 0 };
+async function loadResults() {
+  if (Date.now() - Results.at < 15000) return;
+  Results.at = Date.now();
+  try { Results.mine = await api("/api/result"); } catch { Results.mine = null; }
+  try {
+    const p = await api("/api/peer");
+    Results.other = p.up ? p.result : null;
+    Results.otherMarket = p.port ? p.other : null;
+  } catch { Results.other = null; }
+}
+const MARKET_NAME = { stocks: "Stocks", crypto: "Crypto" };
+function deskName(st) { return st.crypto ? "crypto" : "stocks"; }
+
 // ---------- plain-English helpers ----------
 // One sentence that answers "how's it going?"
 function glance(st) {
   const n = st.positions.length, t = st.trades_today;
-  const day = st.day_pnl > 0 ? `Up ${money(st.day_pnl)} today` : st.day_pnl < 0 ? `Down ${money(-st.day_pnl)} today` : "No gain or loss today";
+  const v = Results.mine ? Results.mine.today : st.day_pnl;
+  const who = Results.mine ? `The ${deskName(st)} desk is` : "";
+  const day = who
+    ? (v > 0 ? `${who} up ${money(v)} today` : v < 0 ? `${who} down ${money(-v)} today` : `${who} even today`)
+    : (v > 0 ? `Up ${money(v)} today` : v < 0 ? `Down ${money(-v)} today` : "No gain or loss today");
   const trades = t ? `, ${t} trade${t === 1 ? "" : "s"} finished (${st.wins_today} won)` : ", no trades finished yet";
   const hold = n ? ` Holding ${n} position${n === 1 ? "" : "s"}: ${st.positions.map((p) => p.symbol).join(", ")}.` : " Not holding anything right now.";
   return day + trades + "." + hold;
@@ -192,6 +213,35 @@ function plainWhy(why) {
   if (!m) return why;
   const mood = { trending: "a trending market", ranging: "a sideways market", volatile: "a jumpy market", mixed: "a mixed market" }[m[1]] || m[1] + " market";
   return `The team agreed (${Math.round(parseFloat(m[2]) * 100)}% sure) in ${mood}`;
+}
+
+function renderResults(st) {
+  const r = Results.mine, mine = deskName(st);
+  $("hero-label").textContent = `${MARKET_NAME[mine]} desk today`;
+  if (!r) {  // not loaded yet: fall back to the account's day
+    $("hero").textContent = signedMoney(st.day_pnl);
+    $("hero").className = "hero";
+    fill($("hero-sub"), el("span", { class: "muted" }, "whole account"));
+  } else {
+    $("hero").textContent = signedMoney(r.today);
+    $("hero").className = "hero " + tone(r.today);
+    const bits = [`${signedMoney(r.banked_today)} from finished trades`];
+    if (r.open) bits.push(`${signedMoney(r.open)} on what it holds now`);
+    fill($("hero-sub"), el("span", { class: "muted" }, bits.join(" · ")));
+  }
+  const col = (market, x, here) => el("div", { class: "dc" + (here ? " here" : "") },
+    el("div", { class: "dc-name" }, MARKET_NAME[market] + (here ? " (this desk)" : "")),
+    x ? el("div", { class: "dc-v " + tone(x.today) }, signedMoney(x.today), el("span", { class: "muted small" }, " today"))
+      : el("div", { class: "dc-v muted" }, "not running"),
+    x ? el("div", { class: "muted small" }, `${signedMoney(x.week || 0)} this week · ${signedMoney(x.month || 0)} in 30 days`) : null,
+    x && x.month_win_rate != null ? el("div", { class: "muted small" }, `${Math.round(x.month_win_rate)}% of trades won (30 days)`) : null);
+  const cols = [col(mine, r, true)];
+  if (Results.otherMarket) cols.push(col(Results.otherMarket, Results.other, false));
+  if (st.crypto) cols.reverse();  // stocks always on the left
+  fill($("desk-compare"), cols);
+  $("acct-line").textContent = Results.otherMarket
+    ? `Shared paper account (both desks): ${money(st.equity)} · ${signedMoney(st.day_pnl)} since its day began`
+    : `Account balance: ${money(st.equity)}`;
 }
 
 // ---------- render: home ----------
@@ -229,11 +279,8 @@ function renderHome(st) {
     flags.length ? el("div", { class: "flags" }, flags) : null,
   );
 
-  $("hero").textContent = money(st.equity);
-  fill($("hero-sub"), 
-    el("span", { class: tone(st.day_pnl) }, arrow(st.day_pnl) + signedMoney(st.day_pnl) + " (" + pct(st.day_pnl_pct) + ")"),
-    el("span", { class: "muted" }, " today"),
-  );
+  renderResults(st);
+  loadResults().then(() => { if (tab === "home") renderResults(st); });
 
   const kpi = (label, value, sub, cls) => el("div", { class: "kpi" },
     el("div", { class: "label" }, label), el("div", { class: "v " + (cls || "") }, value), el("div", { class: "s" }, sub));

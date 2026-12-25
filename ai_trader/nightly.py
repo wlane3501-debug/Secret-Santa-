@@ -27,7 +27,7 @@ from pathlib import Path
 import pandas as pd
 
 from .backtest import run_backtest
-from .config import TraderConfig, commission_free_costs, crypto_config
+from .config import TraderConfig, commission_free_costs, crypto_config, stock_config
 
 log = logging.getLogger(__name__)
 
@@ -68,9 +68,8 @@ def market_config(market: str) -> TraderConfig:
     if market == "crypto":
         cfg = crypto_config()
     else:
-        cfg = TraderConfig()
+        cfg = stock_config()
         cfg.costs = commission_free_costs()
-        cfg.risk.max_open_positions = 6
     cfg.monitor.enabled = False
     cfg.risk.max_drawdown = 1.0
     cfg.research.enabled = False

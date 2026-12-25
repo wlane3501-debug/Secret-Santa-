@@ -801,3 +801,15 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
   .feed-filter { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   .feed-filter .seg { white-space: nowrap; }
 }
+
+/* each desk's own result, side by side */
+.desk-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.desk-compare:empty { display: none; }
+.desk-compare .dc { border: 1px solid var(--edge, rgba(127,127,127,.25)); border-radius: 10px; padding: 8px 10px; }
+.desk-compare .dc.here { border-color: color-mix(in srgb, var(--series-1) 55%, transparent); }
+.dc-name { font-size: 12px; opacity: .75; }
+.dc-v { font-size: 18px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.acct-line { margin-top: 10px; }
+.equity-hero .hero.up, .equity-hero .hero.down { background: none; -webkit-background-clip: initial; background-clip: initial; text-shadow: none; }
+.equity-hero .hero.up { color: var(--good-text); }
+.equity-hero .hero.down { color: var(--bad-text); }

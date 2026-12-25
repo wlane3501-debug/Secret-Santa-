@@ -140,3 +140,19 @@ def test_master_scorer_merges_students_who_found_the_same_recipe():
                    "study": {"trades": 100, "t": 2.0}, "exam": dict(ex)}
     out = A.master_score([e("Ann"), e("Bo"), e("Cy")])
     assert len(out) == 1 and out[0]["also"] == ["Bo", "Cy"]
+
+
+def test_each_desk_reports_its_own_result():
+    from starlette.testclient import TestClient
+
+    from ai_trader.app.runner import DeskRunner
+    from ai_trader.app.server import create_app
+
+    r = DeskRunner(mode="demo")
+    c = TestClient(create_app(r, "tok"))
+    h = {"Authorization": "Bearer tok"}
+    res = c.get("/api/result", headers=h).json()
+    assert res["market"] == "stocks"
+    assert {"today", "banked_today", "open", "week", "month"} <= set(res)
+    assert c.get("/api/result").status_code == 401
+    assert c.get("/api/peer", headers=h).json()["result"] is None  # no other desk in demo mode

@@ -26,7 +26,7 @@ WITH_TREND = {"strategy.trend_block": 1.0}
 LONG_ONLY = {"risk.allow_short": False}
 
 SETUPS: dict[str, dict] = {
-    "now": {},
+    "now": {},  # the current stock settings (config.stock_config)
     "no_wobble_exit": {"strategy.exit_threshold": 9.0},
     "calm": CALM_EXITS,
     "calm_1.5R": {**CALM_EXITS, "strategy.target_atr": 4.5, "risk.min_reward_risk": 1.4},

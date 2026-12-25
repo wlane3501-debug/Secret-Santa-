@@ -45,13 +45,15 @@ CRYPTO_BARS_PER_DAY = 288  # crypto: a whole UTC day of 5-minute bars
 
 
 def compute_features(df: pd.DataFrame, opening_range_bars: int = 6, open_session: bool = False,
-                     crypto: bool = False) -> pd.DataFrame:
+                     crypto: bool = False, session_bars: int | None = None) -> pd.DataFrame:
     """Per-bar features. `open_session=True` (live trading) means the newest session may
     still be in progress: its position in the day and its length come from the clock and
     the regular schedule, not from how many bars have arrived so far. Live, the 15:50 bar
     counts as the day's last, so the flat-by-close exit goes out while the market is open.
     `crypto=True`: the index is UTC and each day runs 00:00-24:00 with 288 bars; the market
-    never closes, so the 23:55 bar is the last one and its exit goes out at midnight."""
+    never closes, so the 23:55 bar is the last one and its exit goes out at midnight.
+    `session_bars`: today's length in 5-minute bars when it isn't a full day (a 1 PM early
+    close is 42), so the desk is flat before an early close too."""
     f = df.copy()
     session = f.index.normalize()
     f["session"] = session
@@ -67,7 +69,7 @@ def compute_features(df: pd.DataFrame, opening_range_bars: int = 6, open_session
         f.loc[today, "bar_of_day"] = np.maximum(by_clock, 0)
         # Live, the last bar we can act on is 15:50: the 15:55 bar only closes at 16:00, when the
         # market is shut, so end-of-day exits decided then would sit until the next morning.
-        f.loc[today, "bars_in_day"] = max(BARS_PER_DAY - 1, int(f.loc[today, "bar_of_day"].max()) + 1)
+        f.loc[today, "bars_in_day"] = max((session_bars or BARS_PER_DAY) - 1, int(f.loc[today, "bar_of_day"].max()) + 1)
     close = f["close"]
     f["ret1"] = close.pct_change().fillna(0)
 

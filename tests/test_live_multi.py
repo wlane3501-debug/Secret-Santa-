@@ -1,10 +1,14 @@
 """The Alpaca session with many symbols, using a fake broker (no network)."""
 
+import json
+
 import pandas as pd
 import pytest
 
 from ai_trader.__main__ import parse_symbols
+from ai_trader.config import TraderConfig
 from ai_trader.data import synthetic_market
+from ai_trader.features import compute_features
 from ai_trader.live import AlpacaBroker, LiveSession
 
 
@@ -266,3 +270,36 @@ def test_live_session_saves_the_days_journal(tmp_path):
     sess.reconcile()
     files = list(tmp_path.glob("*.jsonl"))
     assert files and '"why": "test"' in files[0].read_text()
+
+
+def test_early_close_day_goes_flat_before_one_pm():
+    df = synthetic_market(days=2, seed=3)
+    full = compute_features(df, open_session=True)
+    short = compute_features(df, open_session=True, session_bars=42)
+    today = full.session == full.session.iloc[-1]
+    # a finished day: its bars already ran past 1 PM, so the count comes from the bars themselves
+    assert int(full.loc[today, "bars_in_day"].iloc[0]) == int(short.loc[today, "bars_in_day"].iloc[0]) == 78
+    half = df[df.index < df.index.normalize()[-1] + pd.Timedelta(hours=12)]  # a morning only
+    f = compute_features(half, open_session=True, session_bars=42)
+    assert int(f["bars_in_day"].iloc[-1]) == 41  # the 12:50 bar is the last one it acts on
+
+
+def test_restart_closes_its_own_leftovers_but_not_other_holdings(tmp_path):
+    data = market(3)
+    (tmp_path / "2026-12-24.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"symbol": "S00", "event": "ENTRY", "qty": 10},
+        {"symbol": "S01", "event": "ENTRY", "qty": 5}, {"symbol": "S01", "event": "EXIT"},
+        {"symbol": "S02", "event": "SHADOW ENTRY", "qty": 7},
+    ]) + "\n")
+    import datetime as _dt
+    (tmp_path / "2026-12-24.jsonl").rename(tmp_path / f"{_dt.date.today():%Y-%m-%d}.jsonl")
+    broker = FakeBroker(data, held={"S00": 10, "S01": 3, "S02": 7, "QQQ": -16})
+    s = LiveSession(list(data), TraderConfig(), broker=broker, journal_dir=tmp_path)
+    s.warm_start(days=3)
+    assert s.leftovers == {"S00": 10}
+    assert set(s.hands_off) == {"S01", "S02"}  # QQQ isn't on the watchlist at all
+    s.reconcile()
+    assert ("S00", -10) in broker.orders and not s.leftovers
+    assert all(sym != "QQQ" and sym not in ("S01", "S02") for sym, _ in broker.orders)
+    assert "LEFTOVER CLOSED" in "".join(p.read_text() for p in tmp_path.glob("*.jsonl"))
+    assert s._own_open_positions() == {}  # closed: a later restart won't touch S00 again

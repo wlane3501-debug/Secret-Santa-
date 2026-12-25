@@ -65,6 +65,23 @@ class AlpacaBroker:
             return True  # crypto trades around the clock
         return bool(self._get(f"{self.base}/v2/clock")["is_open"])
 
+    def session_bars(self) -> int | None:
+        """Today's regular session in 5-minute bars, from the market clock: 78 on a normal day,
+        42 on a 1 PM early close (Christmas Eve, July 3, the day after Thanksgiving).
+        None for crypto, when the market is shut, or if the clock can't be read."""
+        if self.crypto:
+            return None
+        try:
+            clock = self._get(f"{self.base}/v2/clock")
+            if not clock.get("is_open"):
+                return None
+            close = pd.Timestamp(clock["next_close"]).tz_convert("America/New_York")
+            minutes = (close - close.normalize()).total_seconds() / 60 - (9 * 60 + 30)
+            return int(minutes // 5) if 60 <= minutes <= 390 else None
+        except Exception as e:  # never stop trading over this: fall back to a full day
+            log.warning("could not read today's closing time: %s", e)
+            return None
+
     def positions(self) -> dict[str, float]:
         out = {}
         for p in self._get(f"{self.base}/v2/positions"):
@@ -72,6 +89,17 @@ class AlpacaBroker:
             if p.get("asset_class") == "crypto" and "/" not in sym and sym.endswith("USD"):
                 sym = sym[:-3] + "/USD"  # the account lists BTCUSD; orders and data use BTC/USD
             out[sym] = float(p["qty"])
+        return out
+
+    def position_details(self) -> dict[str, dict]:
+        """Open positions with their profit: in total, and since the last close (today)."""
+        out = {}
+        for p in self._get(f"{self.base}/v2/positions"):
+            sym = p["symbol"]
+            if p.get("asset_class") == "crypto" and "/" not in sym and sym.endswith("USD"):
+                sym = sym[:-3] + "/USD"
+            out[sym] = {"qty": float(p["qty"]), "unrealized": float(p.get("unrealized_pl") or 0),
+                        "unrealized_today": float(p.get("unrealized_intraday_pl") or 0)}
         return out
 
     def fills(self, after: datetime) -> list[dict]:
@@ -194,6 +222,9 @@ class LiveSession:
         self.last_seen: dict[str, pd.Timestamp] = {}
         self.history: dict[str, pd.DataFrame] = {}
         self.hands_off: dict[str, float] = {}  # symbols already held outside this desk: never traded
+        self.leftovers: dict[str, float] = {}  # this desk's own positions from before a restart: closed
+        self.session_bars: int | None = None  # today's length in bars (shorter on early-close days)
+        self._session_day = None
         self.order_errors: list[str] = []
         self.market_open = False
         # Every decision of the trading day (entries with their reasons, exits with stop/target/
@@ -220,11 +251,23 @@ class LiveSession:
         """Replay recent history so analyst weights and the performance monitor
         begin with evidence, then reset the books to the real account."""
         cfg, desk = self.cfg, self.desk
-        # Positions this desk didn't open (another bot, or you by hand) are left alone.
-        held = {s: q for s, q in self.broker.positions().items() if q}
-        self.hands_off = {s: q for s, q in held.items() if s in self.symbols}
+        # Positions this desk didn't open (another bot, or you by hand) are left alone. Positions
+        # its own journal shows it opened and never closed (the desk was restarted, or the market
+        # closed early) are leftovers: the next reconcile closes them, since a day trader should
+        # never carry a position it isn't managing.
+        held = {s: q for s, q in self.broker.positions().items() if q and s in self.symbols}
+        mine = self._own_open_positions()
+        self.leftovers = {s: q for s, q in held.items() if mine.get(s, 0) * q > 0}
+        self.hands_off = {s: q for s, q in held.items() if s not in self.leftovers}
         for s, q in self.hands_off.items():
             log.warning("%s is already held in the account (%g shares) - the desk will not trade it", s, q)
+        for s, q in self.leftovers.items():
+            log.warning("%s (%g) was opened by this desk and left open - it will be closed", s, q)
+        if self.leftovers:
+            now = str(pd.Timestamp.now(tz="America/New_York").tz_localize(None))
+            self._save_journal([{"time": now, "symbol": s, "event": "LEFTOVER", "qty": q,
+                                 "why": "opened by the desk before a restart or an early close; closing it"}
+                                for s, q in self.leftovers.items()])
         for s, df in self.broker.bars(self.symbols, days=days).items():
             self.history[s] = df
             done = compute_features(df, cfg.strategy.opening_range_bars, open_session=True,
@@ -242,6 +285,32 @@ class LiveSession:
         self._journal_saved = len(desk.journal)
         log.info("warm start done on %d symbols; monitor live=%s t=%.2f", len(self.symbols), desk.monitor.live,
                  desk.monitor.t_stat)
+
+    def _own_open_positions(self, days: int = 14) -> dict[str, float]:
+        """Symbols whose latest real (not shadow) entry or exit in the journal is an entry:
+        symbol -> the entry's quantity. Both desks share the journal folder."""
+        last: dict[str, float] = {}
+        cutoff = (pd.Timestamp.now(tz="America/New_York") - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
+        try:
+            files = sorted(p for p in self.journal_dir.glob("*.jsonl") if p.stem >= cutoff)
+        except OSError:
+            return {}
+        for path in files:
+            try:
+                lines = path.read_text(encoding="utf-8").splitlines()
+            except OSError:
+                continue
+            for line in lines:
+                try:
+                    r = json.loads(line)
+                except ValueError:
+                    continue
+                ev, sym = r.get("event"), r.get("symbol")
+                if ev == "ENTRY" and r.get("qty"):
+                    last[sym] = float(r["qty"])
+                elif ev in ("EXIT", "LEFTOVER CLOSED"):
+                    last.pop(sym, None)
+        return last
 
     def _fresh_bars(self) -> dict[str, pd.DataFrame]:
         """Merge only the newest bars into each symbol's history (one small batched request)."""
@@ -264,9 +333,15 @@ class LiveSession:
         if not self.market_open:
             return False
         now = pd.Timestamp.now(tz=self.tz).tz_localize(None)
+        if not self.cfg.crypto and self._session_day != now.normalize():
+            self.session_bars = getattr(self.broker, "session_bars", lambda: None)()  # once a day: early close?
+            self._session_day = now.normalize()
         progressed = False
+        if self.leftovers:  # close what an earlier run left open, before anything else
+            self.reconcile()
         for s, df in self._fresh_bars().items():
-            f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True, crypto=self.cfg.crypto)
+            f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True, crypto=self.cfg.crypto,
+                                 session_bars=self.session_bars)
             closed = f[f.index + pd.Timedelta(minutes=5) <= now]
             for ts, row in closed[closed.index > self.last_seen.get(s, pd.Timestamp.min)].iterrows():
                 self.desk.on_bar(s, row)
@@ -299,6 +374,9 @@ class LiveSession:
                     self.broker.market_order(s, qty)
                     sent.append({"time": str(pd.Timestamp.now(tz="America/New_York").tz_localize(None)),
                                  "symbol": s, "event": "ORDER SENT", "qty": qty})
+                    if s in self.leftovers and w == 0:
+                        self.leftovers.pop(s)
+                        sent.append({"time": sent[-1]["time"], "symbol": s, "event": "LEFTOVER CLOSED", "qty": qty})
                 except Exception as e:  # e.g. not shortable, halted, buying power
                     msg = getattr(getattr(e, "response", None), "text", "") or str(e)
                     errors.append(f"{s}: {msg[:160]}")

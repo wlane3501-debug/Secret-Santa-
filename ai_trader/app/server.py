@@ -101,7 +101,10 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
                 return JSONResponse(p.start())
             except (RuntimeError, OSError) as e:
                 return JSONResponse({"error": str(e)}, status_code=409)
-        return JSONResponse(p.state())
+        return JSONResponse({**p.state(), "result": p.result(token)})
+
+    async def result(request: Request):
+        return JSONResponse(runner.desk_result())
 
     async def academy(request: Request):
         from ..academy import latest
@@ -168,6 +171,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/performance", guard(performance)),
         Route("/api/nightly", guard(nightly)),
         Route("/api/peer", guard(peer), methods=["GET", "POST"]),
+        Route("/api/result", guard(result)),
         Route("/api/academy", guard(academy), methods=["GET", "POST"]),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),

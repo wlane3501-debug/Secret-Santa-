@@ -145,6 +145,35 @@ class TraderConfig:
     crypto: bool = False
 
 
+def stock_config() -> TraderConfig:
+    """The live stock desk's settings (reworked Dec 2026 after a breakdown of 1,532 test trades).
+
+    What the breakdown found, and the change for each:
+    * Stops were too tight: trades stopped out inside 15 minutes won 10% of the time, while
+      trades held over 2 hours won 58%. Stops now get 2x the room (the risk per trade is the
+      same; the position is smaller).
+    * Bailing out when the team wobbled ("consensus reversed") won 27% of the time. Gone: a
+      trade now ends only at its stop, its target or the close.
+    * Moving the stop to breakeven turned winners into scratches. Off.
+    * The target is 1x the risk, so a trade needs a smaller move to pay.
+    * Too many half-hearted trades: a stronger team score (0.45) and 70% agreement needed, and
+      at most 2 positions at once, so only the best ideas get money.
+    Tested on 4 months of real 5-minute prices for the 25-stock watchlist, split in two halves:
+    better than the old settings in both (-2.7% vs -10.5%, then +9.0% vs +7.7%), with about 52%
+    of trades winning instead of 37%. Past results don't promise future ones.
+    """
+    cfg = TraderConfig()
+    s, r = cfg.strategy, cfg.risk
+    s.exit_threshold = 9.0
+    s.stop_atr = s.stop_swing = 3.0
+    s.target_atr = 3.0
+    s.breakeven_at_r = 9.0
+    s.entry_threshold, s.min_agreement = 0.45, 0.70
+    r.min_reward_risk = 0.9
+    r.max_open_positions = 2
+    return cfg
+
+
 def crypto_config() -> TraderConfig:
     """Settings for the 24/7 crypto paper desk on Alpaca.
 

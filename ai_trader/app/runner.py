@@ -269,6 +269,48 @@ class DeskRunner:
             source = "simulated demo trades"
         out = clean({**summarize(closes, now, crypto=self.cfg.crypto), "source": source})
         self._perf_cache = (_time.time(), out)
+        self._closes = (closes, now)
+        return out
+
+    def desk_result(self) -> dict:
+        """This desk's own money, separate from the other desk that shares the paper account:
+        what it banked today, what its open positions are up or down, and banked this week and
+        month. The account balance mixes both desks; this doesn't (cached for 20 seconds)."""
+        import time as _time
+
+        cached = getattr(self, "_result_cache", None)
+        if cached and _time.time() - cached[0] < 20:
+            return cached[1]
+        perf = self.performance()
+        closes, now = getattr(self, "_closes", ([], pd.Timestamp.now()))
+        today = pd.Timestamp(now).normalize()
+        banked = sum(c["pnl"] for c in closes if c["time"] >= today)
+        won = sum(1 for c in closes if c["time"] >= today and c["pnl"] > 0)
+        n = sum(1 for c in closes if c["time"] >= today)
+        open_total = open_today = 0.0
+        if self.mode == "alpaca":
+            try:
+                skip = set(self.session.hands_off)
+                for sym, d in self.session.broker.position_details().items():
+                    if sym in self.session.symbols and sym not in skip:
+                        open_total += d["unrealized"]
+                        open_today += d["unrealized_today"]
+            except Exception as e:  # the result is a nicety: never break the page over it
+                log.warning("could not read open positions: %s", e)
+        else:
+            with self.lock:
+                pf = self.desk.portfolio
+                for sym, p in pf.positions.items():
+                    if not p.shadow:
+                        open_total += (pf.marks.get(sym, p.entry_price) - p.entry_price) * p.qty
+                open_today = open_total
+        periods = perf.get("periods", {})
+        out = clean({"market": "crypto" if self.cfg.crypto else "stocks",
+                     "today": round(banked + open_today, 2), "banked_today": round(banked, 2),
+                     "open": round(open_total, 2), "trades_today": n, "won_today": won,
+                     "week": (periods.get("week") or {}).get("total"), "month": (periods.get("month") or {}).get("total"),
+                     "month_win_rate": (periods.get("month") or {}).get("win_rate")})
+        self._result_cache = (_time.time(), out)
         return out
 
     def bars(self, symbol: str, n: int = 240) -> dict:

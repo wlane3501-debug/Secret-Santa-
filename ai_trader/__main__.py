@@ -21,7 +21,7 @@ import os
 from pathlib import Path
 
 from .backtest import run_backtest, walk_forward
-from .config import TraderConfig, crypto_config
+from .config import TraderConfig, crypto_config, stock_config
 from .data import load_csv, synthetic_market
 
 
@@ -41,7 +41,7 @@ def _data(args) -> dict:
 
 
 def _cfg(args) -> TraderConfig:
-    cfg = crypto_config() if getattr(args, "crypto", False) else TraderConfig()
+    cfg = crypto_config() if getattr(args, "crypto", False) else stock_config()
     cfg.risk.starting_equity = args.equity
     if args.no_monitor:
         cfg.monitor.enabled = False
@@ -77,7 +77,7 @@ def _peer(args, cfg) -> tuple[int, list[str] | None]:
         wl = Path(args.symbols_file).with_name("watchlist.txt") if args.symbols_file else Path.cwd() / "watchlist.txt"
         if wl.exists():
             cmd += ["--symbols-file", str(wl)]
-        cmd += ["--max-positions", "6"]
+        cmd += ["--max-positions", "2"]
     else:
         cmd.append("--crypto")
     return port, cmd
@@ -143,7 +143,7 @@ def main(argv=None) -> None:
         p.add_argument("--crypto", action="store_true",
                        help="trade crypto pairs (BTC/USD, ...) around the clock instead of stocks")
         p.add_argument("--symbols-file", help="watchlist file: any number of symbols, one or more per line")
-        p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 4)")
+        p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 2)")
         p.add_argument("--start-trading", metavar="HH:MM",
                        help="Eastern time of the first trade; before it the team only watches and learns (default 10:30)")
 

@@ -6,6 +6,7 @@ desk keeps running if this one is closed.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -61,6 +62,23 @@ class Peer:
             except OSError:
                 self._up = False
         return self._up
+
+    def result(self, token: str) -> dict | None:
+        """The other desk's own result (its /api/result), cached for 15 seconds."""
+        if self.port is None or not self.up():
+            return None
+        cached = getattr(self, "_result", None)
+        if cached and time.time() - cached[0] < 15:
+            return cached[1]
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{self.port}/api/result",
+                                         headers={"Authorization": f"Bearer {token}"})
+            with _opener.open(req, timeout=2) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        except (OSError, ValueError):
+            data = None
+        self._result = (time.time(), data)
+        return data
 
     def state(self) -> dict:
         return {"market": self.market, "other": self.other, "port": self.port, "up": self.up(),
