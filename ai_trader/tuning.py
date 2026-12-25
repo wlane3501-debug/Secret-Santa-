@@ -1,0 +1,76 @@
+"""Test whole new setups (several changes at once) on both halves of the real price history.
+
+The overnight lab changes one setting at a time. A rework changes several together, so this
+runs named bundles side by side and prints win rate, profit factor and return for each half.
+A setup only counts if it holds up in BOTH halves.   python -m ai_trader.tuning [names...]
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from concurrent.futures import ProcessPoolExecutor
+
+import pandas as pd
+
+from . import nightly
+
+# Exits that let winners run to the close and stop shaking out trades on noise.
+CALM_EXITS = {"strategy.exit_threshold": 9.0,  # don't bail when the team wobbles (those exits won 27%)
+              "strategy.stop_swing": 3.0, "strategy.stop_atr": 3.0,  # 2x room: quick stop-outs won 10%
+              "strategy.target_atr": 3.0, "risk.min_reward_risk": 0.9,  # take profit at 1x the risk
+              "strategy.breakeven_at_r": 9.0}  # no breakeven / trailing: it turned winners into scratches
+MORNING = {"strategy.no_entry_last_bars": 48}  # new trades 10:25-12:00 only (afternoon entries lost)
+PICKY = {"strategy.entry_threshold": 0.45, "strategy.min_agreement": 0.70}
+WITH_TREND = {"strategy.trend_block": 1.0}
+LONG_ONLY = {"risk.allow_short": False}
+
+SETUPS: dict[str, dict] = {
+    "now": {},
+    "no_wobble_exit": {"strategy.exit_threshold": 9.0},
+    "calm": CALM_EXITS,
+    "calm_1.5R": {**CALM_EXITS, "strategy.target_atr": 4.5, "risk.min_reward_risk": 1.4},
+    "calm_0.75R": {**CALM_EXITS, "strategy.target_atr": 2.25, "risk.min_reward_risk": 0.7},
+    "calm_wider": {**CALM_EXITS, "strategy.stop_swing": 4.0, "strategy.stop_atr": 4.0, "strategy.target_atr": 4.0},
+    "calm_morning": {**CALM_EXITS, **MORNING},
+    "calm_long": {**CALM_EXITS, **LONG_ONLY},
+    "calm_picky": {**CALM_EXITS, **PICKY},
+    "calm_trend": {**CALM_EXITS, **WITH_TREND},
+    "calm_3pos": {**CALM_EXITS, "risk.max_open_positions": 3},
+    "calm_all": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND},
+    "calm_all_long": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND, **LONG_ONLY},
+    "calm_all_0.75R": {**CALM_EXITS, **MORNING, **PICKY, **WITH_TREND,
+                       "strategy.target_atr": 2.25, "risk.min_reward_risk": 0.7},
+}
+
+
+def _one(args) -> dict:
+    name, changes, first, second = args
+    out = {"setup": name}
+    for half, part in (("h1", first), ("h2", second)):
+        cfg = nightly.apply(nightly.market_config("stocks"), changes)
+        m = nightly.run_backtest(part, cfg).metrics
+        out[half] = {"trades": m["trades"], "win": m.get("win_rate_pct"), "pf": m.get("profit_factor"),
+                     "ret": m["total_return_pct"], "dd": m["max_drawdown_pct"]}
+    return out
+
+
+def run(names: list[str] | None = None, data: dict | None = None, workers: int = 5) -> list[dict]:
+    if data is None:
+        data = pd.read_pickle(nightly.LAB_DIR / "bars_stocks.pkl")
+    first, second, a, mid, b = nightly.halves(data)
+    todo = [(n, SETUPS[n], first, second) for n in (names or SETUPS)]
+    with ProcessPoolExecutor(max_workers=workers) as ex:
+        rows = list(ex.map(_one, todo))
+    print(f"first half {a} to {mid}, second half {mid} to {b}")
+    print(f"{'setup':16} | {'trades':>6} {'win%':>5} {'PF':>5} {'ret%':>6} | {'trades':>6} {'win%':>5} {'PF':>5} {'ret%':>6}")
+    for r in rows:
+        h1, h2 = r["h1"], r["h2"]
+        f = lambda h: f"{h['trades']:>6} {h['win'] or 0:>5.1f} {h['pf'] or 0:>5.2f} {h['ret']:>6.2f}"
+        print(f"{r['setup']:16} | {f(h1)} | {f(h2)}")
+    (nightly.LAB_DIR / "tuning.json").write_text(json.dumps(rows, indent=1), encoding="utf-8")
+    return rows
+
+
+if __name__ == "__main__":
+    run(sys.argv[1:] or None)
