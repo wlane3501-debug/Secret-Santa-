@@ -233,8 +233,8 @@ function renderResults(st) {
     el("div", { class: "dc-name" }, MARKET_NAME[market] + (here ? " (this desk)" : "")),
     x ? el("div", { class: "dc-v " + tone(x.today) }, signedMoney(x.today), el("span", { class: "muted small" }, " today"))
       : el("div", { class: "dc-v muted" }, "not running"),
-    x ? el("div", { class: "muted small" }, `${signedMoney(x.week || 0)} this week · ${signedMoney(x.month || 0)} in 30 days`) : null,
-    x && x.month_win_rate != null ? el("div", { class: "muted small" }, `${Math.round(x.month_win_rate)}% of trades won (30 days)`) : null);
+    x ? el("div", { class: "muted small" }, `${signedMoney(x.week || 0)} week · ${signedMoney(x.month || 0)} 30 days`) : null,
+    x && x.month_win_rate != null ? el("div", { class: "muted small" }, `${Math.round(x.month_win_rate)}% won (30 days)`) : null);
   const cols = [col(mine, r, true)];
   if (Results.otherMarket) cols.push(col(Results.otherMarket, Results.other, false));
   if (st.crypto) cols.reverse();  // stocks always on the left
@@ -244,6 +244,132 @@ function renderResults(st) {
     : `Account balance: ${money(st.equity)}`;
 }
 
+// ---------- the command center (Home) ----------
+const STEPS = [["watch", "Watch", "reads every bar"], ["agree", "Agree", "the team votes"], ["check", "Check", "risk guard"],
+  ["trade", "Trade", "orders go out"], ["learn", "Learn", "grades itself"]];
+function currentStep(st) {
+  const ph = st.status.phase && st.status.phase.name, sc = st.team && st.team.scene;
+  if (ph === "closed") return "learn";
+  if (ph === "learning") return "watch";
+  if (st.positions.length || ph === "closing") return "trade";
+  if (sc && Math.abs(sc.consensus) >= (st.status.entry_threshold || 0.35) * 0.8) return sc.agreement >= (st.status.min_agreement || 0.6) ? "check" : "agree";
+  return "watch";
+}
+function renderCommand(st) {
+  const sc = st.team && st.team.scene, ph = st.status.phase;
+  $("cmd-kicker").textContent = [st.account === "demo" ? "Demo" : st.status.capital === "live" ? (st.account === "live" ? "Real money" : "Paper money") : "Shadow mode",
+    st.status.paused ? "paused" : st.status.killed ? "stopped" : (ph && ph.name === "closed") ? "market closed" : "running"].join(" · ");
+  $("cmd-kicker").parentElement.classList.toggle("idle", !!(st.status.paused || st.status.killed || (ph && ph.name === "closed")));
+  $("cmd-meta").textContent = [`watching ${st.status.symbols || st.watchlist.length}`, `holding ${st.positions.length} of ${st.status.max_positions}`,
+    sc ? `${sc.regime} · ${sc.symbol}` : null].filter(Boolean).join("  ·  ");
+  const r = Results.mine;
+  const chip = (label, value, sub, cls) => el("div", { class: "cchip" }, el("div", { class: "cchip-k" }, label),
+    el("div", { class: "cchip-v " + (cls || "") }, value), sub ? el("div", { class: "cchip-s" }, sub) : null);
+  fill($("cmd-chips"),
+    chip("Agreement", sc ? Math.round(sc.agreement * 100) + "%" : "—", `needs ${Math.round((st.status.min_agreement || 0.6) * 100)}%`),
+    chip("Lean", sc ? (sc.consensus >= 0 ? "Buy " : "Sell ") + Math.abs(sc.consensus).toFixed(2) : "—", `acts at ${(st.status.entry_threshold || 0.35).toFixed(2)}`, sc ? tone(sc.consensus) : ""),
+    chip("Win rate", r && r.month_win_rate != null ? Math.round(r.month_win_rate) + "%" : st.trades_today ? Math.round(100 * st.wins_today / st.trades_today) + "%" : "—", r && r.month_win_rate != null ? "last 30 days" : "today"));
+  const cur = currentStep(st), at = STEPS.findIndex((x) => x[0] === cur);
+  fill($("pipeline"), STEPS.map(([k, name, sub], i) => el("li", { class: i < at ? "done" : i === at ? "on" : "", "aria-current": i === at ? "step" : null },
+    el("span", { class: "pip-n mono" }, String(i + 1).padStart(2, "0")), el("b", {}, name), el("span", { class: "pip-s" }, sub))));
+
+  const stat = (label, value, sub, cls) => el("div", { class: "rstat" }, el("div", { class: "rstat-k" }, label),
+    el("div", { class: "rstat-v mono " + (cls || "") }, value), el("div", { class: "rstat-s" }, sub));
+  const finished = r ? r.trades_today : st.trades_today, won = r ? r.won_today : st.wins_today;
+  fill($("rail-stats"),
+    stat("Finished today", String(finished), won ? `${won} won` : "trades closed"),
+    stat("Holding", `${st.positions.length}/${st.status.max_positions}`, st.positions.map((p) => p.symbol).join(", ") || "nothing yet"),
+    stat("This week", r && r.week != null ? signedMoney(r.week) : "—", "banked", r ? tone(r.week) : ""),
+    stat("30 days", r && r.month != null ? signedMoney(r.month) : "—", "banked", r ? tone(r.month) : ""));
+
+  const s_ = st.status, held = st.positions.length;
+  const rule = (state, name, detail) => el("li", { class: "g-" + state },
+    el("span", { class: "g-dot", "aria-hidden": "true" }, state === "ok" ? "✓" : state === "wait" ? "…" : "!"),
+    el("div", {}, el("b", {}, name), el("span", {}, detail)),
+    el("span", { class: "sr-only" }, state === "ok" ? "passing" : state === "wait" ? "waiting" : "blocking"));
+  const trading = ph && ph.name === "trading";
+  fill($("guard"),
+    rule("ok", "Most a trade can lose", `${((s_.risk_per_trade || 0.005) * 100).toFixed(1)}% of the account, set by its stop`),
+    rule(s_.halted_today ? "block" : "ok", "Daily loss limit", s_.halted_today ? "hit: no new trades today" : `stops for the day at −${((s_.daily_loss_limit || 0.02) * 100).toFixed(0)}%`),
+    rule(held >= s_.max_positions ? "wait" : "ok", "Room for a new trade", `${held} of ${s_.max_positions} positions in use`),
+    rule(trading ? "ok" : "wait", "Trading window", ph ? ph.text : "—"),
+    rule(s_.killed ? "block" : "ok", "Kill switch", s_.killed ? s_.kill_reason : `everything stops at −${((s_.max_drawdown || 0.1) * 100).toFixed(0)}% from the best`),
+    rule(s_.paused ? "wait" : "ok", "You're in control", s_.paused ? "new trades paused by you" : "Controls below can pause or close everything"));
+
+  spark($("hero-spark"), st.equity_curve.slice(-120).map((p) => p[1]));
+  timeline($("timeline"), st);
+  tape(st);
+}
+function canvasCtx(c) {
+  const dpr = Math.min(2, devicePixelRatio || 1), w = c.clientWidth, h = c.clientHeight;
+  if (!w || !h) return null;
+  if (c.width !== Math.round(w * dpr) || c.height !== Math.round(h * dpr)) { c.width = Math.round(w * dpr); c.height = Math.round(h * dpr); }
+  const g = c.getContext("2d"); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+  return [g, w, h];
+}
+const cssVar = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+function spark(c, vals) {
+  const x = canvasCtx(c); if (!x || vals.length < 2) return;
+  const [g, w, h] = x, lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const up = vals.at(-1) >= vals[0], col = up ? cssVar("--good-text") || "#2fd15a" : cssVar("--bad-text") || "#f05a5b";
+  const px = (i) => (i / (vals.length - 1)) * w, py = (v) => h - 4 - ((v - lo) / span) * (h - 8);
+  const grad = g.createLinearGradient(0, 0, 0, h); grad.addColorStop(0, col + "55"); grad.addColorStop(1, col + "00");
+  g.beginPath(); vals.forEach((v, i) => i ? g.lineTo(px(i), py(v)) : g.moveTo(0, py(v)));
+  g.lineWidth = 2; g.strokeStyle = col; g.shadowColor = col; g.shadowBlur = 8; g.stroke(); g.shadowBlur = 0;
+  g.lineTo(w, h); g.lineTo(0, h); g.closePath(); g.fillStyle = grad; g.fill();
+}
+function timeline(c, st) {
+  const x = canvasCtx(c); if (!x) return;
+  const [g, w, h] = x, pts = st.equity_curve;
+  if (!pts.length) { g.fillStyle = cssVar("--text-secondary"); g.font = "12px system-ui"; g.fillText("Nothing yet today.", 12, h / 2); return; }
+  const day = pts.at(-1)[0].slice(0, 10), today = pts.filter((p) => p[0].slice(0, 10) === day);
+  const T0 = new Date(today[0][0].replace(" ", "T")).getTime(), T1 = Math.max(T0 + 60000, new Date(today.at(-1)[0].replace(" ", "T")).getTime());
+  const vals = today.map((p) => p[1]), lo = Math.min(...vals), hi = Math.max(...vals), span = hi - lo || 1;
+  const L = 8, R = 44, top = 30, bot = h - 18;
+  const tx = (iso) => L + ((new Date(iso.replace(" ", "T")).getTime() - T0) / (T1 - T0)) * (w - L - R);
+  const ty = (v) => bot - ((v - lo) / span) * (bot - top - 6);
+  const blue = cssVar("--series-1") || "#338ced", mut = cssVar("--text-secondary") || "#8b98a9";
+  g.strokeStyle = cssVar("--grid") || "#1c2430"; g.lineWidth = 1;
+  g.font = "10px ui-monospace, Menlo, Consolas, monospace"; g.fillStyle = mut;
+  for (let k = 0; k <= 4; k++) {
+    const t = T0 + (k / 4) * (T1 - T0), xx = L + (k / 4) * (w - L - R);
+    g.beginPath(); g.moveTo(xx, top - 6); g.lineTo(xx, bot); g.stroke();
+    g.fillText(new Date(t).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), Math.min(xx, w - R - 40), h - 4);
+  }
+  const grad = g.createLinearGradient(0, top, 0, bot); grad.addColorStop(0, blue + "55"); grad.addColorStop(1, blue + "00");
+  g.beginPath(); today.forEach((p, i) => i ? g.lineTo(tx(p[0]), ty(p[1])) : g.moveTo(tx(p[0]), ty(p[1])));
+  g.lineWidth = 2; g.strokeStyle = blue; g.shadowColor = blue; g.shadowBlur = 10; g.stroke(); g.shadowBlur = 0;
+  g.lineTo(tx(today.at(-1)[0]), bot); g.lineTo(tx(today[0][0]), bot); g.closePath(); g.fillStyle = grad; g.fill();
+  const lastX = tx(today.at(-1)[0]), lastY = ty(vals.at(-1));
+  g.fillStyle = blue; g.beginPath(); g.arc(lastX, lastY, 4, 0, 6.283); g.fill();
+  g.fillStyle = cssVar("--text-primary") || "#fff"; g.font = "600 11px ui-monospace, Menlo, Consolas, monospace";
+  g.fillText(String(st.trades_today), w - R + 8, lastY + 4);
+  // trades as pins with labels, newest last; skip labels that would collide
+  const evs = st.journal.filter((j) => j.time.slice(0, 10) === day && /^(ENTRY|EXIT)$/.test(j.event)).reverse();
+  let lastLabel = -1e9;
+  for (const j of evs) {
+    const xx = tx(j.time); if (xx < L || xx > w - R + 2) continue;
+    const exit = j.event === "EXIT", col = !exit ? cssVar("--series-2") || "#e0a63a" : j.net_pnl > 0 ? cssVar("--good-text") || "#2fd15a" : cssVar("--bad-text") || "#f05a5b";
+    g.strokeStyle = col + "88"; g.beginPath(); g.moveTo(xx, top - 4); g.lineTo(xx, bot); g.stroke();
+    g.fillStyle = col; g.beginPath(); g.arc(xx, top - 8, 3.5, 0, 6.283); g.fill();
+    if (xx - lastLabel > 96) {
+      lastLabel = xx; g.fillStyle = mut; g.font = "10px ui-monospace, Menlo, Consolas, monospace";
+      const txt = exit ? `${j.symbol} ${j.net_pnl >= 0 ? "+" : "−"}$${Math.abs(j.net_pnl).toFixed(0)}` : `${j.symbol} ${j.qty > 0 ? "BUY" : "SHORT"}`;
+      g.fillText(txt, Math.min(xx + 5, w - R - 70), top - 12);
+    }
+  }
+}
+let tapeKey = "";
+function tape(st) {
+  const items = st.watchlist.filter((w) => w.last != null);
+  const key = items.map((w) => w.symbol + w.last).join();
+  if (key === tapeKey) return; tapeKey = key;
+  const row = () => items.map((w) => el("span", { class: "tp" }, el("b", {}, w.symbol), " ", el("span", { class: "mono" }, w.last.toFixed(2)), " ",
+    el("span", { class: "mono " + tone(w.chg_pct) }, w.chg_pct == null ? "" : pct(w.chg_pct))));
+  fill($("tape-run"), row(), row());  // twice, so the loop is seamless
+  $("tape").hidden = !items.length;
+}
+
 // ---------- render: home ----------
 function renderHome(st) {
   if (hqMode === "3d") {
@@ -251,7 +377,11 @@ function renderHome(st) {
     const sym = st.team.scene && st.team.scene.symbol;
     if (sym && Date.now() - lastHoloFetch > 4000) {
       lastHoloFetch = Date.now();
-      api("/api/bars?symbol=" + encodeURIComponent(sym) + "&n=60").then((d) => HQ3D.setBars(d)).catch(() => {});
+      api("/api/bars?symbol=" + encodeURIComponent(sym) + "&n=60").then((d) => {
+        HQ3D.setBars(d);
+        const b = d.bars || [], c = b.length ? b.at(-1)[4] : null, o = b.length ? b[0][1] : null;
+        if (c != null) $("weather").textContent = `${WEATHER[d.regime] || d.regime || ""} · ${d.symbol} ${c.toFixed(2)} ${o ? pct(100 * (c / o - 1)) : ""}`;
+      }).catch(() => {});
     }
   } else HQ.update(st);
   renderComms(st);
@@ -280,7 +410,8 @@ function renderHome(st) {
   );
 
   renderResults(st);
-  loadResults().then(() => { if (tab === "home") renderResults(st); });
+  loadResults().then(() => { if (tab === "home") { renderResults(st); renderCommand(st); } });
+  renderCommand(st);
 
   const kpi = (label, value, sub, cls) => el("div", { class: "kpi" },
     el("div", { class: "label" }, label), el("div", { class: "v " + (cls || "") }, value), el("div", { class: "s" }, sub));

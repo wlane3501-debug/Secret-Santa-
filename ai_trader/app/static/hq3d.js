@@ -1,28 +1,25 @@
-/* Hero HQ in 3D: the trading floor where the hero team works, built with three.js.
-   Everything on screen is driven by the desk snapshot and its real bars:
-   - the holographic table shows live candlesticks of the symbol the team is watching;
-   - beams carry each analyst's call (green buy, red sell, grey idle) to Commander Aegis,
-     brighter and faster with conviction;
-   - the chain Aegis -> Bulwark -> Longshot -> Vault lights up when a trade goes through;
-   - the vault cheers (confetti) on wins and ripples red on losses;
-   - teal orbs circle heroes whose Gemini research brain has reported;
-   - the sky and particles follow the market regime.
+/* The Core: the team's shared decision drawn as a living particle vortex, built with three.js.
+   Everything on screen is driven by the desk snapshot:
+   - the vortex in the middle is Commander Aegis's decision forming; it tints green when the team
+     leans buy, red when it leans sell, and spins faster in a jumpy market;
+   - every other hero is a glowing node on the orbit; analysts fire streams of light into the core
+     when they make a call (green buy, red sell), brighter and faster with conviction;
+   - messages from the team pop up as cards next to whoever said them;
+   - a win bursts gold out of the core, a loss sends a red ripple round the orbit;
+   - teal sparks circle heroes whose Gemini research brain has reported.
    Drag to orbit, scroll or pinch to zoom, tap a hero to open their profile.
    Falls back to the 2D HQ when WebGL is missing; honours prefers-reduced-motion. */
 
 import * as T from "./vendor/three.js";
 
 const REDUCED = matchMedia("(prefers-reduced-motion: reduce)").matches;
-const UP = 0x2fd15a, DOWN = 0xf05a5b, IDLE = 0x5d6b80, GOLD = 0xf2b33d, BRAIN = 0x19d3b0;
-const SKY = { trending: [0x0b1a33, 0x1c4f9c], ranging: [0x150f2e, 0x4a3aa6], volatile: [0x240b16, 0x9c2a3e],
-  mixed: [0x0f1720, 0x2f5f6e], quiet: [0x10141b, 0x3a4250] };
-const LAYOUT = {   // x, z on the floor (camera looks from +z)
-  forge: [-6.6, 2.2], mirror: [-4.0, 4.6], skybreaker: [-0.9, 5.6], blur: [2.3, 5.4], pulse: [5.0, 4.0],
-  vane: [7.2, 1.2], aegis: [0, -3.4], bulwark: [-3.6, -5.6], lantern: [-7.0, -3.4], arbiter: [4.2, -6.4],
-  longshot: [0.6, -7.6], vault: [6.8, -3.2],
-};
+const SMALL = matchMedia("(max-width: 700px)").matches;
+const UP = 0x2fd15a, DOWN = 0xf05a5b, IDLE = 0x41557a, GOLD = 0xf2b33d, BRAIN = 0x19d3b0, BLUE = 0x4d8dff;
+const N = REDUCED ? 2000 : SMALL ? 3500 : 7000;  // particles in the vortex
+const H = 4.6;                                     // half height of the column
+const ORBIT = SMALL ? { rx: 5.6, rz: 4.0, y: -1.9 } : { rx: 7.4, rz: 4.4, y: -1.9 };
+const RING = ["forge", "mirror", "skybreaker", "blur", "pulse", "vane", "bulwark", "lantern", "arbiter", "longshot"];
 const ANALYSTS = ["forge", "mirror", "skybreaker", "blur", "pulse"];
-const CHAIN = [["aegis", "bulwark"], ["bulwark", "longshot"], ["longshot", "vault"]];
 const EMBLEMS = {
   core: "M12 5a7 7 0 1 1 0 14a7 7 0 1 1 0-14Z M12 10a2 2 0 1 1 0 4a2 2 0 1 1 0-4Z",
   ring: "M12 4a8 8 0 1 1 0 16a8 8 0 1 1 0-16Z M5 12h14",
@@ -38,429 +35,429 @@ const EMBLEMS = {
 };
 
 let box, renderer, scene, camera, controls, overlay, tip, clock, onPick = () => {};
-let running = false, visible = true, dirty = true;
-let team = null, heroesById = {}, figures = {}, beams = {}, chainBeams = [], pulses = [], orbs = [];
-let ambient, ambientVel, confetti = null, ripples = [], vault, holo, holoLabel, holoKey = "";
-let skyTop, skyBottom, keyLight, seen = new Set(), first = true, bubbleQ = [], talking = false;
-const ray = new T.Raycaster(), ndc = new T.Vector2();
+let running = false, visible = true;
+let team = null, heroesById = {}, nodes = {}, streams = {}, pulses = [], orbs = [], bursts = [], ripples = [];
+let vortex, filaments, sparks, seen = new Set(), first = true, cardQ = [], cardBusy = false;
+const tint = new T.Color(BLUE), tintGoal = new T.Color(BLUE);
+let spin = 1, spinGoal = 1, glowGoal = 0.8;
+const ray = new T.Raycaster(), ndc = new T.Vector2(), tmp = new T.Vector3();
+const CORE_IN = new T.Vector3(0, 0.2, 0);
 
 function supported() {
   try { const c = document.createElement("canvas"); return !!(c.getContext("webgl2") || c.getContext("webgl")); }
   catch { return false; }
 }
 
-// ---------- canvas textures (emblems, labels) ----------
-function emblemTexture(emblem, color) {
-  const c = document.createElement("canvas"); c.width = c.height = 128;
-  const g = c.getContext("2d");
-  g.fillStyle = "#0b0f16"; g.beginPath(); g.arc(64, 64, 60, 0, 6.283); g.fill();
-  g.lineWidth = 5; g.strokeStyle = color; g.beginPath(); g.arc(64, 64, 57, 0, 6.283); g.stroke();
-  g.translate(64 - 36, 64 - 36); g.scale(3, 3);
-  g.lineWidth = 1.8; g.lineJoin = g.lineCap = "round"; g.strokeStyle = "#ffffff";
-  g.stroke(new Path2D(EMBLEMS[emblem] || EMBLEMS.core));
-  const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t;
+// ---------- canvas textures ----------
+function tex(c) { const t = new T.CanvasTexture(c); t.colorSpace = T.SRGBColorSpace; return t; }
+function canvas(w, h = w) { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; }
+function glowTexture() {
+  const c = canvas(128), g = c.getContext("2d"), r = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  r.addColorStop(0, "rgba(255,255,255,1)"); r.addColorStop(0.25, "rgba(255,255,255,.45)"); r.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 128, 128); return tex(c);
 }
-function labelSprite(text, sub, color) {
-  const c = document.createElement("canvas"); c.width = 512; c.height = 128;
+function emblemTexture(emblem, color) {
+  const c = canvas(128), g = c.getContext("2d");
+  g.fillStyle = "rgba(6,10,20,.92)"; g.beginPath(); g.arc(64, 64, 46, 0, 6.283); g.fill();
+  g.lineWidth = 3; g.strokeStyle = color; g.beginPath(); g.arc(64, 64, 46, 0, 6.283); g.stroke();
+  g.translate(64 - 30, 64 - 30); g.scale(2.5, 2.5);
+  g.lineWidth = 1.7; g.lineJoin = g.lineCap = "round"; g.strokeStyle = "#ffffff";
+  g.stroke(new Path2D(EMBLEMS[emblem] || EMBLEMS.core));
+  return tex(c);
+}
+function ringTexture(color) {  // broken HUD ring that spins round each hero
+  const c = canvas(256), g = c.getContext("2d");
+  g.strokeStyle = color; g.lineCap = "round";
+  g.lineWidth = 5; for (const [a, b] of [[0.1, 1.5], [1.9, 2.9], [3.3, 4.9], [5.3, 6.0]]) { g.beginPath(); g.arc(128, 128, 116, a, b); g.stroke(); }
+  g.globalAlpha = 0.45; g.lineWidth = 2; g.beginPath(); g.arc(128, 128, 100, 0, 6.283); g.stroke();
+  return tex(c);
+}
+function labelSprite(w = 512, h = 128) {
   const sp = new T.Sprite(new T.SpriteMaterial({ transparent: true, depthWrite: false }));
-  sp.userData.canvas = c;
-  drawLabel(sp, text, sub, color);
-  return sp;
+  sp.userData.canvas = canvas(w, h); return sp;
 }
 function drawLabel(sp, text, sub, color) {
-  const c = sp.userData.canvas, g = c.getContext("2d");
-  g.clearRect(0, 0, c.width, c.height);
-  g.fillStyle = "rgba(8,12,18,0.78)";
-  g.beginPath(); g.roundRect(6, 10, 500, sub ? 108 : 70, 22); g.fill();
-  g.strokeStyle = color; g.lineWidth = 4; g.stroke();
-  g.fillStyle = "#ffffff"; g.font = "600 44px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
-  g.fillText(text, 256, 45);
-  if (sub) { g.fillStyle = "#c9d1dc"; g.font = "32px system-ui, sans-serif"; g.fillText(sub, 256, 92); }
+  const c = sp.userData.canvas, g = c.getContext("2d"), w = c.width;
+  g.clearRect(0, 0, w, c.height);
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.shadowColor = "rgba(0,0,0,.9)"; g.shadowBlur = 8;
+  g.fillStyle = "#ffffff"; g.font = "700 40px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace";
+  g.fillText(text.toUpperCase(), w / 2, 40);
+  if (sub) { g.fillStyle = color || "#9fb3d1"; g.font = "28px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"; g.fillText(sub.toUpperCase(), w / 2, 90); }
   if (sp.material.map) sp.material.map.dispose();
-  sp.material.map = new T.CanvasTexture(c); sp.material.map.colorSpace = T.SRGBColorSpace; sp.material.needsUpdate = true;
+  sp.material.map = tex(c); sp.material.needsUpdate = true;
 }
 
-// ---------- build the floor ----------
+// ---------- the vortex ----------
+const VERT = `
+  attribute float a; attribute float h; attribute float r; attribute float s; attribute float seed;
+  uniform float uTime; uniform float uSpin; uniform float uSize;
+  varying float vSeed; varying float vFade;
+  void main() {
+    float y = h + sin(uTime * 0.35 + seed * 6.2831) * 0.12;
+    float t = y / ${H.toFixed(1)};
+    float waist = 0.32 + 0.68 * pow(abs(cos(t * 1.25)), 1.6);       // narrow ends, fuller middle
+    float twist = t * 2.4;                                          // strands lean as they rise
+    float th = a + uTime * uSpin * s / (0.35 + r) + twist;
+    float rr = r * waist * (1.0 + 0.08 * sin(uTime * 1.7 + seed * 40.0));
+    vec3 p = vec3(cos(th) * rr, y, sin(th) * rr * 0.82);
+    vec4 mv = modelViewMatrix * vec4(p, 1.0);
+    gl_Position = projectionMatrix * mv;
+    gl_PointSize = max(1.0, uSize * (0.5 + seed) * (24.0 / -mv.z));
+    vSeed = seed; vFade = 1.0 - smoothstep(0.75, 1.0, abs(t));
+  }`;
+const FRAG = `
+  uniform vec3 uTint; uniform float uGlow; varying float vSeed; varying float vFade;
+  void main() {
+    float d = length(gl_PointCoord - 0.5);
+    float a = smoothstep(0.5, 0.0, d); a *= a;
+    vec3 col = mix(uTint, vec3(1.0), 0.25 + 0.6 * vSeed * vSeed);
+    gl_FragColor = vec4(col, a * vFade * uGlow * (0.22 + 0.6 * vSeed));
+  }`;
+
+function makeVortex() {
+  const g = new T.BufferGeometry();
+  const pos = new Float32Array(N * 3), A = new Float32Array(N), Hh = new Float32Array(N), R = new Float32Array(N),
+    S = new Float32Array(N), seed = new Float32Array(N);
+  const strands = 22;
+  for (let i = 0; i < N; i++) {
+    const k = i % strands, jitter = (Math.random() - 0.5) * 0.35;
+    A[i] = (k / strands) * 6.2831 + jitter;                     // particles gather in strands
+    Hh[i] = (Math.random() * 2 - 1) * H;
+    R[i] = 0.25 + Math.pow(Math.random(), 1.8) * 2.1;
+    S[i] = 0.25 + Math.random() * 0.6;
+    seed[i] = Math.random();
+  }
+  g.setAttribute("position", new T.BufferAttribute(pos, 3));
+  for (const [n, arr] of [["a", A], ["h", Hh], ["r", R], ["s", S], ["seed", seed]]) g.setAttribute(n, new T.BufferAttribute(arr, 1));
+  const m = new T.ShaderMaterial({
+    vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    uniforms: { uTime: { value: 0 }, uSpin: { value: 1 }, uSize: { value: SMALL ? 3.4 : 3.0 },
+      uTint: { value: tint }, uGlow: { value: 0.8 } },
+  });
+  const p = new T.Points(g, m);
+  p.frustumCulled = false;  // positions are computed in the shader
+  return p;
+}
+function makeFilaments() {  // white threads twisting through the column
+  const grp = new T.Group();
+  for (let i = 0; i < 26; i++) {
+    const pts = [], ph = Math.random() * 6.283, rad = 0.3 + Math.random() * 1.5, turns = 0.6 + Math.random() * 1.4;
+    for (let j = 0; j <= 80; j++) {
+      const t = j / 80, y = (t * 2 - 1) * H * 0.95, w = 0.35 + 0.65 * Math.abs(Math.cos((y / H) * 1.25));
+      pts.push(new T.Vector3(Math.cos(ph + t * turns * 6.283) * rad * w, y, Math.sin(ph + t * turns * 6.283) * rad * w * 0.82));
+    }
+    const line = new T.Line(new T.BufferGeometry().setFromPoints(pts),
+      new T.LineBasicMaterial({ color: 0xcfe0ff, transparent: true, opacity: 0.06 + Math.random() * 0.12, blending: T.AdditiveBlending, depthWrite: false }));
+    line.userData.speed = 0.08 + Math.random() * 0.2;
+    grp.add(line);
+  }
+  return grp;
+}
+function makeSparks() {  // bright nodes inside the core that pulse
+  const grp = new T.Group(), glow = glowTexture();
+  for (let i = 0; i < 34; i++) {
+    const sp = new T.Sprite(new T.SpriteMaterial({ map: glow, color: 0x9cc4ff, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+    const y = (Math.random() * 2 - 1) * H * 0.7, rr = Math.random() * 1.2;
+    sp.userData = { y, rr, ph: Math.random() * 6.283, sp: 0.2 + Math.random() * 0.5, size: 0.25 + Math.random() * 0.45 };
+    grp.add(sp);
+  }
+  return grp;
+}
+
+// ---------- scene ----------
 function build() {
   scene = new T.Scene();
-  scene.fog = new T.Fog(0x0b1220, 22, 46);
-  // gradient sky dome
-  skyTop = new T.Color(0x1c4f9c); skyBottom = new T.Color(0x0b1a33);
-  const sky = new T.Mesh(new T.SphereGeometry(60, 32, 16), new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false, fog: false,
-    uniforms: { top: { value: skyTop }, bottom: { value: skyBottom } },
-    vertexShader: "varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }",
-    fragmentShader: "uniform vec3 top; uniform vec3 bottom; varying float h; void main(){ gl_FragColor = vec4(mix(bottom, top, smoothstep(-0.1, 0.7, h)), 1.0); }",
-  }));
-  scene.add(sky);
+  scene.background = new T.Color(0x02040b);
+  scene.fog = new T.Fog(0x02040b, 18, 52);
+  const glow = glowTexture();
 
-  scene.add(new T.HemisphereLight(0xbcd3ff, 0x0b0f16, 0.9));
-  keyLight = new T.DirectionalLight(0xffffff, 1.6); keyLight.position.set(6, 14, 8); scene.add(keyLight);
+  vortex = makeVortex(); scene.add(vortex);
+  filaments = makeFilaments(); scene.add(filaments);
+  sparks = makeSparks(); scene.add(sparks);
 
-  // the floor: a dark disc with glowing rings and spokes
-  const floor = new T.Mesh(new T.CircleGeometry(12, 96),
-    new T.MeshStandardMaterial({ color: 0x0c1119, metalness: 0.6, roughness: 0.45 }));
-  floor.rotation.x = -Math.PI / 2; scene.add(floor);
-  const lines = [];
-  for (const r of [3, 6, 9, 11.8]) {
-    for (let i = 0; i < 128; i++) {
-      const a = i / 128 * 6.283, b = (i + 1) / 128 * 6.283;
-      lines.push(Math.cos(a) * r, 0.01, Math.sin(a) * r, Math.cos(b) * r, 0.01, Math.sin(b) * r);
-    }
+  // a pool of light under the core
+  const pool = new T.Mesh(new T.CircleGeometry(5.5, 64), new T.MeshBasicMaterial({ map: glow, color: 0x2250c8, transparent: true,
+    opacity: 0.55, depthWrite: false, blending: T.AdditiveBlending }));
+  pool.rotation.x = -Math.PI / 2; pool.position.y = ORBIT.y - 0.02; scene.add(pool);
+  scene.userData.pool = pool;
+
+  // the orbit the heroes sit on, plus a fainter outer ring
+  for (const [k, op] of [[1, 0.5], [1.28, 0.14], [0.55, 0.1]]) {
+    const pts = [];
+    for (let j = 0; j <= 160; j++) { const th = (j / 160) * 6.2832; pts.push(new T.Vector3(Math.cos(th) * ORBIT.rx * k, ORBIT.y, Math.sin(th) * ORBIT.rz * k)); }
+    scene.add(new T.Line(new T.BufferGeometry().setFromPoints(pts),
+      new T.LineBasicMaterial({ color: 0x3b6fff, transparent: true, opacity: op, blending: T.AdditiveBlending, depthWrite: false })));
   }
-  for (let i = 0; i < 24; i++) { const a = i / 24 * 6.283; lines.push(Math.cos(a) * 3, 0.01, Math.sin(a) * 3, Math.cos(a) * 11.8, 0.01, Math.sin(a) * 11.8); }
-  const lg = new T.BufferGeometry(); lg.setAttribute("position", new T.Float32BufferAttribute(lines, 3));
-  scene.add(new T.LineSegments(lg, new T.LineBasicMaterial({ color: 0x2a6fd6, transparent: true, opacity: 0.22 })));
 
-  // the holo table
-  const table = new T.Mesh(new T.CylinderGeometry(2.4, 2.7, 0.7, 48),
-    new T.MeshStandardMaterial({ color: 0x141c28, metalness: 0.8, roughness: 0.3 }));
-  table.position.y = 0.35; scene.add(table);
-  const rim = new T.Mesh(new T.TorusGeometry(2.4, 0.05, 8, 64), new T.MeshBasicMaterial({ color: 0x3aa0ff }));
-  rim.rotation.x = Math.PI / 2; rim.position.y = 0.71; scene.add(rim);
-  holo = new T.Group(); holo.position.y = 1.0; scene.add(holo);
-  holoLabel = labelSprite("Waiting for market data", "", "#3aa0ff");
-  holoLabel.scale.set(3.4, 0.85, 1); holoLabel.position.set(0, 4.15, 0); scene.add(holoLabel);
+  // star dust far away
+  const n = 900, sp = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const r = 18 + Math.random() * 30, th = Math.random() * 6.283, ph = Math.acos(Math.random() * 2 - 1);
+    sp.set([r * Math.sin(ph) * Math.cos(th), r * Math.cos(ph) * 0.6, r * Math.sin(ph) * Math.sin(th)], i * 3);
+  }
+  const dust = new T.Points(new T.BufferGeometry().setAttribute("position", new T.BufferAttribute(sp, 3)),
+    new T.PointsMaterial({ color: 0x6f8fd6, size: 0.06, transparent: true, opacity: 0.6, depthWrite: false }));
+  scene.add(dust); scene.userData.dust = dust;
 
-  // the vault
-  vault = new T.Group();
-  const body = new T.Mesh(new T.CylinderGeometry(1.0, 1.1, 1.3, 32),
-    new T.MeshStandardMaterial({ color: GOLD, metalness: 0.9, roughness: 0.25, emissive: GOLD, emissiveIntensity: 0.12 }));
-  body.position.y = 0.65;
-  const door = new T.Mesh(new T.TorusGeometry(0.45, 0.07, 10, 32), new T.MeshStandardMaterial({ color: 0xfff1c4, metalness: 1, roughness: 0.2 }));
-  door.position.set(0, 0.7, 1.08);
-  vault.add(body, door);
-  vault.userData.body = body;
-  const vl = labelSprite("Vault", "your account", "#f2b33d"); vl.scale.set(2.2, 0.55, 1); vl.position.y = 2.1; vault.add(vl);
-  vault.userData.label = vl;
-  vault.position.set(LAYOUT.vault[0], 0, LAYOUT.vault[1]); scene.add(vault);
-
-  // ambient particles ("weather")
-  const n = REDUCED ? 0 : 500;
-  const pos = new Float32Array(n * 3); ambientVel = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { pos[i * 3] = (Math.random() - 0.5) * 30; pos[i * 3 + 1] = Math.random() * 12; pos[i * 3 + 2] = (Math.random() - 0.5) * 30; }
-  const ag = new T.BufferGeometry(); ag.setAttribute("position", new T.BufferAttribute(pos, 3));
-  ambient = new T.Points(ag, new T.PointsMaterial({ color: 0x8fc3ff, size: 0.06, transparent: true, opacity: 0.7, depthWrite: false }));
-  scene.add(ambient);
 }
 
-function makeFigure(h) {
-  const col = new T.Color(h.color);
-  const g = new T.Group();
-  const base = new T.Mesh(new T.RingGeometry(0.62, 0.8, 40), new T.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.8, side: T.DoubleSide }));
-  base.rotation.x = -Math.PI / 2; base.position.y = 0.02;
-  const mat = new T.MeshStandardMaterial({ color: col, metalness: 0.35, roughness: 0.4, emissive: col, emissiveIntensity: 0.25 });
-  const torso = new T.Mesh(new T.CapsuleGeometry(0.42, 0.9, 6, 16), mat); torso.position.y = 1.0;
-  const head = new T.Mesh(new T.SphereGeometry(0.32, 24, 16), new T.MeshStandardMaterial({ color: 0xe9edf2, metalness: 0.2, roughness: 0.5 }));
-  head.position.y = 1.95;
-  const visor = new T.Mesh(new T.BoxGeometry(0.42, 0.09, 0.2), new T.MeshBasicMaterial({ color: col })); visor.position.set(0, 1.98, 0.22);
-  const cape = new T.Mesh(new T.PlaneGeometry(0.85, 1.25, 1, 4), new T.MeshStandardMaterial({ color: col, side: T.DoubleSide, metalness: 0.1, roughness: 0.8 }));
-  cape.position.set(0, 1.05, -0.4); cape.rotation.x = 0.12;
-  const emblem = new T.Sprite(new T.SpriteMaterial({ map: emblemTexture(h.emblem, h.color), depthWrite: false }));
-  emblem.scale.set(0.62, 0.62, 1); emblem.position.y = 2.75;
-  const cone = new T.Mesh(new T.ConeGeometry(0.16, 0.34, 16), new T.MeshBasicMaterial({ color: IDLE }));
-  cone.position.y = 3.25; cone.visible = false;
-  const label = labelSprite(h.name, "", h.color); label.scale.set(2.0, 0.5, 1); label.position.y = -0.05; label.center.set(0.5, 1);
-  const body = new T.Group(); body.add(torso, head, visor, cape);
-  g.add(base, body, emblem, cone, label);
-  for (const m of [torso, head, visor, cape, base]) m.userData.hero = h.id;
-  emblem.userData.hero = h.id;
-  const [x, z] = LAYOUT[h.id] || [0, 0];
-  g.position.set(x, 0, z);
-  g.lookAt(0, 0, 0);
-  g.userData = { id: h.id, body, mat, base, cone, emblem, phase: Math.random() * 6.28, energy: 0.3 };
+function orbitPos(i, n) {
+  const th = Math.PI / 2 + ((i + 0.5) / n) * 6.2832;  // keep the front of the orbit clear
+  return new T.Vector3(Math.cos(th) * ORBIT.rx, ORBIT.y + 0.55, Math.sin(th) * ORBIT.rz);
+}
+function makeNode(h, i, n) {
+  const g = new T.Group(), color = h.color || "#4d8dff";
+  g.position.copy(orbitPos(i, n));
+  const halo = new T.Sprite(new T.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+  halo.scale.setScalar(2.4);
+  const ring = new T.Sprite(new T.SpriteMaterial({ map: ringTexture(color), transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+  ring.scale.setScalar(1.75);
+  const icon = new T.Sprite(new T.SpriteMaterial({ map: emblemTexture(h.emblem, color), transparent: true, depthWrite: false }));
+  icon.scale.setScalar(1.15); icon.userData.id = h.id;
+  const label = labelSprite(); label.position.y = -1.25; label.scale.set(2.8, 0.7, 1);
+  drawLabel(label, h.name.replace(/^(Commander|The) /, ""), h.mood || "", color);
+  // a short light post down to the orbit line
+  const post = new T.Line(new T.BufferGeometry().setFromPoints([new T.Vector3(0, -0.55, 0), new T.Vector3(0, -0.05, 0)]),
+    new T.LineBasicMaterial({ color, transparent: true, opacity: 0.5 }));
+  g.add(halo, ring, icon, label, post);
+  g.userData = { halo, ring, icon, label, color, energy: 0.2, mood: h.mood, spin: (i % 2 ? 1 : -1) * (0.3 + Math.random() * 0.3) };
   scene.add(g);
   return g;
 }
-
-function curve(a, b, lift = 2.2) {
-  const pa = new T.Vector3(a.x, 2.2, a.z), pb = new T.Vector3(b.x, 2.2, b.z);
-  const mid = pa.clone().add(pb).multiplyScalar(0.5); mid.y += lift;
-  return new T.QuadraticBezierCurve3(pa, mid, pb);
+function makeStream(id) {  // a curved path from a hero into the core
+  const from = nodes[id].position.clone();
+  const mid = from.clone().multiplyScalar(0.45); mid.y = 1.6;
+  const curve = new T.QuadraticBezierCurve3(from, mid, CORE_IN);
+  const line = new T.Line(new T.BufferGeometry().setFromPoints(curve.getPoints(48)),
+    new T.LineBasicMaterial({ color: IDLE, transparent: true, opacity: 0.12, blending: T.AdditiveBlending, depthWrite: false }));
+  scene.add(line);
+  return { curve, line, color: IDLE, rate: 0.15, acc: Math.random() };
 }
-function beam(fromId, toId, color, lift) {
-  const a = fromId === "vault" ? vault.position : figures[fromId].position;
-  const b = toId === "vault" ? vault.position : figures[toId].position;
-  const c = curve(a, b, lift);
-  const mesh = new T.Mesh(new T.TubeGeometry(c, 40, 0.035, 6, false),
-    new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, blending: T.AdditiveBlending, depthWrite: false }));
-  scene.add(mesh);
-  return { mesh, curve: c, rate: 0, color };
-}
-function spawnPulse(b, color, speed = 0.5) {
-  const m = new T.Mesh(new T.SphereGeometry(0.09, 10, 8), new T.MeshBasicMaterial({ color, transparent: true, blending: T.AdditiveBlending, depthWrite: false }));
-  scene.add(m);
-  pulses.push({ m, curve: b.curve, t: 0, speed });
+function spawnPulse(s, color, speed = 0.45) {
+  const sp = new T.Sprite(new T.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+  sp.scale.setScalar(0.42); scene.add(sp);
+  pulses.push({ sp, s, t: 0, speed });
 }
 
-// ---------- holographic candlesticks ----------
-function setBars(data) {
-  if (!holo || !data || !data.bars || !data.bars.length) return;
-  const bars = data.bars.slice(-48);
-  const key = data.symbol + bars[bars.length - 1][0] + bars.length;
-  if (key === holoKey) return;
-  holoKey = key;
-  holo.clear();
-  let lo = Infinity, hi = -Infinity;
-  for (const b of bars) { lo = Math.min(lo, b[3]); hi = Math.max(hi, b[2]); }
-  const span = Math.max(hi - lo, 1e-9), W = 3.6, H = 2.4, step = W / bars.length;
-  const y = (p) => (p - lo) / span * H;
-  const bodyGeo = new T.BoxGeometry(step * 0.62, 1, 0.08), wickGeo = new T.BoxGeometry(step * 0.14, 1, 0.04);
-  const upM = new T.MeshBasicMaterial({ color: UP, transparent: true, opacity: 0.9 });
-  const dnM = new T.MeshBasicMaterial({ color: DOWN, transparent: true, opacity: 0.9 });
-  bars.forEach((b, i) => {
-    const [, o, h, l, c] = b, up = c >= o, m = up ? upM : dnM, x = -W / 2 + step * (i + 0.5);
-    const bh = Math.max(Math.abs(y(c) - y(o)), 0.015);
-    const body = new T.Mesh(bodyGeo, m); body.scale.y = bh; body.position.set(x, (y(c) + y(o)) / 2, 0);
-    const wick = new T.Mesh(wickGeo, m); wick.scale.y = Math.max(y(h) - y(l), 0.01); wick.position.set(x, (y(h) + y(l)) / 2, 0);
-    holo.add(body, wick);
-  });
-  // VWAP line
-  const pts = bars.map((b, i) => b[6] == null ? null : new T.Vector3(-W / 2 + step * (i + 0.5), y(b[6]), 0.06)).filter(Boolean);
-  if (pts.length > 1) holo.add(new T.Line(new T.BufferGeometry().setFromPoints(pts), new T.LineBasicMaterial({ color: 0xf2b33d })));
-  const frame = new T.Mesh(new T.PlaneGeometry(W + 0.4, H + 0.5), new T.MeshBasicMaterial({ color: 0x2a6fd6, transparent: true, opacity: 0.08, side: T.DoubleSide, depthWrite: false }));
-  frame.position.y = H / 2; holo.add(frame);
-  const last = bars[bars.length - 1][4], first = bars[0][1], chg = (last / first - 1) * 100;
-  drawLabel(holoLabel, `${data.symbol}  ${last.toFixed(2)}`, `${chg >= 0 ? "▲" : "▼"} ${Math.abs(chg).toFixed(2)}% · ${data.regime || ""} · VWAP gold`, chg >= 0 ? "#2fd15a" : "#f05a5b");
-  dirty = true;
-}
+// ---------- data ----------
+function setBars() {}  // kept for the 2D/3D switch: the header shows the symbol and its price
 
-// ---------- data in ----------
 function update(st) {
   team = st.team;
-  if (!team) return;
+  if (!team || !scene) return;
   heroesById = Object.fromEntries(team.heroes.map((h) => [h.id, h]));
-  for (const h of team.heroes) if (!figures[h.id] && LAYOUT[h.id]) figures[h.id] = makeFigure(h);
-  if (!beams.forge && figures.aegis) {
-    for (const id of ANALYSTS) if (figures[id]) beams[id] = beam(id, "aegis", IDLE, 2.4);
-    if (figures.vane) beams.vane = beam("vane", "aegis", 0x9a7cff, 1.6);
-    for (const [a, b] of CHAIN) if ((figures[a] || a === "vault") && (figures[b] || b === "vault")) chainBeams.push(beam(a, b, GOLD, 1.2));
-  }
+  const ring = RING.filter((id) => heroesById[id]);
+  ring.forEach((id, i) => { if (!nodes[id]) nodes[id] = makeNode(heroesById[id], i, ring.length); });
+  for (const id of [...ANALYSTS, "vane"]) if (nodes[id] && !streams[id]) streams[id] = makeStream(id);
+
   for (const h of team.heroes) {
-    const f = figures[h.id]; if (!f) continue;
-    f.userData.energy = h.energy || 0.2;
-    f.userData.mat.emissiveIntensity = 0.12 + 0.7 * (h.energy || 0);
-    const isAnalyst = ANALYSTS.includes(h.id);
-    f.userData.cone.visible = isAnalyst && !!h.direction;
-    if (h.direction) {
-      f.userData.cone.material.color.setHex(h.direction > 0 ? UP : DOWN);
-      f.userData.cone.rotation.z = h.direction > 0 ? 0 : Math.PI;
+    const nd = nodes[h.id];
+    if (nd) {
+      nd.userData.energy = h.energy || 0.2;
+      if (nd.userData.mood !== h.mood) { nd.userData.mood = h.mood; drawLabel(nd.userData.label, h.name.replace(/^(Commander|The) /, ""), h.mood || "", nd.userData.color); }
+      const has = nd.userData.orb;
+      if (h.brain && h.brain.linked && !has) {
+        const orb = new T.Sprite(new T.SpriteMaterial({ map: glowTexture(), color: BRAIN, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+        orb.scale.setScalar(0.35); scene.add(orb); nd.userData.orb = orb; orbs.push({ orb, nd, p: Math.random() * 6.28 });
+      } else if (has) has.visible = !!(h.brain && h.brain.linked);
     }
-    const b = beams[h.id];
-    if (b) {
-      const col = h.direction > 0 ? UP : h.direction < 0 ? DOWN : IDLE;
-      b.color = col; b.mesh.material.color.setHex(col);
-      b.mesh.material.opacity = h.direction ? 0.25 + 0.5 * h.energy : 0.12;
-      b.rate = h.direction ? 0.4 + 2.2 * h.energy * Math.min(2, h.power || 1) : 0.15;
+    const s = streams[h.id];
+    if (s) {
+      const col = h.id === "vane" ? 0x9a7cff : h.direction > 0 ? UP : h.direction < 0 ? DOWN : IDLE;
+      s.color = col; s.line.material.color.setHex(col);
+      s.line.material.opacity = h.direction ? 0.2 + 0.45 * (h.energy || 0) : 0.1;
+      s.rate = h.direction ? 0.5 + 2.6 * (h.energy || 0) * Math.min(2, h.power || 1) : 0.12;
     }
-    // Gemini brain orbs
-    const has = f.userData.orb;
-    if (h.brain && h.brain.linked && !has) {
-      const orb = new T.Mesh(new T.SphereGeometry(0.11, 12, 8), new T.MeshBasicMaterial({ color: BRAIN }));
-      scene.add(orb); f.userData.orb = orb; orbs.push({ orb, f, p: Math.random() * 6.28 });
-    } else if (has) has.visible = !!(h.brain && h.brain.linked);
   }
-  const sc = team.scene, regime = sc ? sc.regime : "quiet";
-  const [bottom, top] = SKY[regime] || SKY.mixed;
-  skyBottom.setHex(bottom); skyTop.setHex(top); scene.fog.color.setHex(bottom);
-  ambient.material.color.setHex(regime === "volatile" ? 0xff8f9a : regime === "trending" ? 0x8fc3ff : 0xb9a8ff);
-  // vault label
-  if (st.equity != null) {
-    const dp = st.day_pnl || 0;
-    drawLabel(vault.userData.label, "$" + st.equity.toLocaleString("en-US", { maximumFractionDigits: 2 }),
-      `today ${dp >= 0 ? "+" : "−"}$${Math.abs(dp).toFixed(2)}`, dp >= 0 ? "#f2b33d" : "#f05a5b");
+  const sc = team.scene;
+  if (sc) {
+    const lean = Math.max(-1, Math.min(1, sc.consensus * 2.2));
+    tintGoal.setHex(BLUE).lerp(new T.Color(lean >= 0 ? UP : DOWN), Math.abs(lean) * 0.75);
+    spinGoal = sc.regime === "volatile" ? 2.1 : sc.regime === "trending" ? 1.35 : sc.regime === "ranging" ? 0.75 : 1;
+    glowGoal = 0.55 + 0.6 * (sc.agreement || 0);
   }
-  // radio chatter -> bubbles + effects
   const fresh = [];
   for (const c of st.comms || []) { const k = c.time + c.text; if (!seen.has(k)) { seen.add(k); fresh.push(c); } }
   if (!first) for (const c of fresh.slice(0, 3).reverse()) react(c);
+  else if (st.comms && st.comms[0]) card(st.comms[0]);
   first = false;
   box.setAttribute("aria-label", describe());
-  dirty = true; kick();
+  kick();
 }
 function describe() {
   const sc = team && team.scene;
-  if (!sc) return "3D Hero HQ: waiting for the first market data";
+  if (!sc) return "The decision core: waiting for the first market data";
   const bulls = team.heroes.filter((h) => h.direction > 0).map((h) => h.name);
   const bears = team.heroes.filter((h) => h.direction < 0).map((h) => h.name);
-  return `3D Hero HQ watching ${sc.symbol} in ${sc.regime} weather. Bullish: ${bulls.join(", ") || "none"}. Bearish: ${bears.join(", ") || "none"}.`;
+  return `The decision core, watching ${sc.symbol} in a ${sc.regime} market. Leaning buy: ${bulls.join(", ") || "none"}. Leaning sell: ${bears.join(", ") || "none"}.`;
 }
 function react(c) {
-  bubble(c.hero, c.text, c.kind);
+  card(c);
   if (REDUCED) return;
   if (c.kind === "win") burst();
   else if (c.kind === "loss") ripple(DOWN);
-  else if (c.kind === "alert") ripple(0xf2a600, figures[c.hero] ? figures[c.hero].position : vault.position);
-  else for (const b of chainBeams) for (let i = 0; i < 4; i++) setTimeout(() => spawnPulse(b, 0xffffff, 0.9), i * 90);
+  else if (c.kind === "alert") ripple(0xf2a600);
+  else for (const s of Object.values(streams)) for (let i = 0; i < 3; i++) setTimeout(() => spawnPulse(s, 0xffffff, 0.9), i * 110);
 }
 function burst() {
-  const n = 160, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), vel = [];
-  const cols = [UP, GOLD, 0x3aa0ff, 0xe24d8b].map((c) => new T.Color(c));
+  const n = 220, pos = new Float32Array(n * 3), col = new Float32Array(n * 3), vel = [];
+  const cols = [UP, GOLD, 0x9cc4ff, 0xffffff].map((c) => new T.Color(c));
   for (let i = 0; i < n; i++) {
-    pos.set([vault.position.x, 1.6, vault.position.z], i * 3);
-    const c = cols[i % 4]; col.set([c.r, c.g, c.b], i * 3);
-    const a = Math.random() * 6.28, s = 2 + Math.random() * 3;
-    vel.push([Math.cos(a) * s * 0.4, 3 + Math.random() * 4, Math.sin(a) * s * 0.4]);
+    pos.set([0, (Math.random() * 2 - 1) * H * 0.6, 0], i * 3);
+    const th = Math.random() * 6.283, sp = 2 + Math.random() * 5;
+    vel.push([Math.cos(th) * sp, (Math.random() - 0.3) * 3, Math.sin(th) * sp]);
+    const c = cols[i % cols.length]; col.set([c.r, c.g, c.b], i * 3);
   }
-  const g = new T.BufferGeometry(); g.setAttribute("position", new T.BufferAttribute(pos, 3)); g.setAttribute("color", new T.BufferAttribute(col, 3));
-  if (confetti) scene.remove(confetti.points);
-  confetti = { points: new T.Points(g, new T.PointsMaterial({ size: 0.13, vertexColors: true, transparent: true })), vel, life: 1 };
-  scene.add(confetti.points);
-  vault.userData.body.material.emissiveIntensity = 0.9;
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.BufferAttribute(pos, 3)); g.setAttribute("color", new T.BufferAttribute(col, 3));
+  const p = new T.Points(g, new T.PointsMaterial({ size: 0.16, vertexColors: true, transparent: true, depthWrite: false, blending: T.AdditiveBlending }));
+  scene.add(p); bursts.push({ p, vel, life: 2.2 });
 }
-function ripple(color, at) {
-  const m = new T.Mesh(new T.RingGeometry(0.9, 1.0, 48), new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, side: T.DoubleSide }));
-  m.rotation.x = -Math.PI / 2; const p = at || vault.position; m.position.set(p.x, 0.04, p.z);
-  scene.add(m); ripples.push({ m, life: 1 });
+function ripple(color) {
+  const m = new T.Mesh(new T.RingGeometry(0.96, 1, 96), new T.MeshBasicMaterial({ color, transparent: true, opacity: 0.9,
+    side: T.DoubleSide, depthWrite: false, blending: T.AdditiveBlending }));
+  m.rotation.x = -Math.PI / 2; m.position.y = ORBIT.y + 0.01; m.scale.set(1, ORBIT.rz / ORBIT.rx, 1);
+  scene.add(m); ripples.push({ m, t: 0 });
 }
 
-// one speech bubble at a time
-function bubble(id, text, kind) {
-  if (kind === "idle" && (talking || bubbleQ.length)) return;
-  bubbleQ.push([id, text, kind]); bubbleQ = bubbleQ.slice(-4);
-  if (!talking) nextBubble();
+// ---------- message cards (DOM, pinned to the hero who spoke) ----------
+function card(c) { cardQ.push(c); if (cardQ.length > 4) cardQ.shift(); if (!cardBusy) nextCard(); }
+function nextCard() {
+  const c = cardQ.shift(); if (!c) { cardBusy = false; return; }
+  cardBusy = true;
+  const h = heroesById[c.hero], idx = RING.indexOf(c.hero);
+  const el = document.createElement("div");
+  el.className = "vx-card " + (c.kind || "info");
+  const time = (c.time || "").slice(11, 19);
+  el.innerHTML = `<div class="vx-k"><i></i>${String(idx + 1).padStart(2, "0")} · ${(h ? h.name : c.hero).replace(/^(Commander|The) /, "").toUpperCase()}<span>${time}</span></div><div class="vx-t"></div>`;
+  el.dataset.hero = c.hero;
+  overlay.appendChild(el);
+  const t = el.querySelector(".vx-t"), text = c.text;
+  if (REDUCED) t.textContent = text;
+  else { let i = 0; const tick = () => { i += 2; t.textContent = text.slice(0, i); if (i < text.length) setTimeout(tick, 18); else t.classList.add("done"); }; tick(); }
+  placeCards();
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => { el.remove(); nextCard(); }, 450); }, 4200);
 }
-function nextBubble() {
-  const item = bubbleQ.shift();
-  if (!item) { talking = false; return; }
-  talking = true; showBubble(...item); setTimeout(nextBubble, 3800);
-}
-function showBubble(id, text, kind) {
-  const f = figures[id] || figures.aegis; if (!f) return;
-  const h = heroesById[id];
-  const b = document.createElement("div"); b.className = "hq-bubble above " + (kind || "");
-  const n = document.createElement("b"); n.textContent = h ? h.name : id;
-  const s = document.createElement("span"); s.textContent = text;
-  b.append(n, s); overlay.append(b);
-  b.userData = f;
-  bubbleEls.push(b);
-  setTimeout(() => b.classList.add("gone"), 3300);
-  setTimeout(() => { b.remove(); bubbleEls = bubbleEls.filter((x) => x !== b); }, 3800);
-}
-let bubbleEls = [];
-const tmp = new T.Vector3();
-function placeOverlays() {
-  const W = box.clientWidth, H = box.clientHeight;
-  for (const b of bubbleEls) {
-    tmp.copy(b.userData.position); tmp.y = 3.3; tmp.project(camera);
-    const x = (tmp.x + 1) / 2 * W, y = (1 - tmp.y) / 2 * H, bw = Math.min(W * 0.6, 250);
-    b.style.width = bw + "px";
-    b.style.left = Math.max(6, Math.min(W - bw - 6, x - bw / 2)) + "px";
-    b.style.top = Math.max(4, y - b.offsetHeight - 8) + "px";
+function placeCards() {
+  if (!overlay) return;
+  const w = box.clientWidth, h = box.clientHeight;
+  for (const el of overlay.querySelectorAll(".vx-card")) {
+    const nd = nodes[el.dataset.hero];
+    tmp.copy(nd ? nd.position : CORE_IN); tmp.y += 1.0; tmp.project(camera);
+    let x = (tmp.x * 0.5 + 0.5) * w + 18, y = (-tmp.y * 0.5 + 0.5) * h - 60;
+    x = Math.max(8, Math.min(w - el.offsetWidth - 8, x)); y = Math.max(8, Math.min(h - el.offsetHeight - 8, y));
+    el.style.transform = `translate(${x}px, ${y}px)`;
   }
 }
 
 // ---------- loop ----------
-function kick() {
-  const want = visible && document.visibilityState === "visible" && team;
-  if (want && !running) { running = true; clock.getDelta(); requestAnimationFrame(loop); }
-  if (!want) running = false;
-}
+function kick() { if (!running && renderer) { running = true; clock.last = performance.now(); requestAnimationFrame(loop); } }
 function loop() {
-  if (!running) return;
-  const dt = Math.min(0.05, clock.getDelta()), t = clock.elapsedTime;
-  if (!REDUCED) animate(dt, t);
-  const moved = controls.update();
-  if (!REDUCED || moved || dirty) {
-    renderer.render(scene, camera);
-    placeOverlays();
-    dirty = false;
-  }
+  const go = visible && !document.hidden;
+  if (!go) { running = false; return; }
+  const dt = Math.min(0.05, clock.getDelta());
+  animate(dt, clock.elapsedTime);
+  controls.update();
+  renderer.render(scene, camera);
+  placeCards();
+  if (REDUCED && !pulses.length && !bursts.length && !ripples.length) { running = false; return; }
   requestAnimationFrame(loop);
 }
 function animate(dt, t) {
-  for (const f of Object.values(figures)) {
-    const u = f.userData, e = u.energy;
-    u.body.position.y = Math.sin(t * (1.2 + 2.2 * e) + u.phase) * 0.05 * (0.5 + e);
-    u.emblem.position.y = 2.75 + Math.sin(t * 1.5 + u.phase) * 0.06;
-    u.base.material.opacity = 0.45 + 0.4 * (0.5 + 0.5 * Math.sin(t * (1 + 3 * e) + u.phase));
-    if (u.cone.visible) u.cone.rotation.y += dt * 2.5;
+  const u = vortex.material.uniforms;
+  spin += (spinGoal - spin) * Math.min(1, dt * 0.8);
+  tint.lerp(tintGoal, Math.min(1, dt * 1.5));
+  u.uTime.value = REDUCED ? 3 : t; u.uSpin.value = spin; u.uTint.value = tint;
+  u.uGlow.value += (glowGoal - u.uGlow.value) * Math.min(1, dt);
+  if (!REDUCED) {
+    filaments.rotation.y += dt * 0.12 * spin;
+    filaments.children.forEach((l, i) => { l.rotation.y += dt * l.userData.speed * spin * (i % 2 ? 1 : -0.6); });
+    scene.userData.dust.rotation.y += dt * 0.01;
   }
-  for (const b of Object.values(beams)) if (Math.random() < b.rate * dt) spawnPulse(b, b.color, 0.35 + 0.5 * Math.random());
-  for (const b of chainBeams) if (Math.random() < 0.08 * dt) spawnPulse(b, GOLD, 0.4);
-  pulses = pulses.filter((p) => {
-    p.t += p.speed * dt;
-    if (p.t >= 1) { scene.remove(p.m); p.m.geometry.dispose(); return false; }
-    p.m.position.copy(p.curve.getPoint(p.t)); return true;
-  });
+  for (const s of sparks.children) {
+    const d = s.userData, a = d.ph + t * d.sp * spin;
+    s.position.set(Math.cos(a) * d.rr, d.y + Math.sin(t * 0.7 + d.ph) * 0.2, Math.sin(a) * d.rr * 0.82);
+    const f = 0.6 + 0.4 * Math.sin(t * 3 + d.ph * 5);
+    s.scale.setScalar(d.size * (0.7 + f * 0.6)); s.material.color.copy(tint).lerp(new T.Color(0xffffff), 0.55);
+  }
+  for (const nd of Object.values(nodes)) {
+    const d = nd.userData, e = d.energy;
+    d.ring.material.rotation += dt * d.spin * (0.4 + e * 1.6);
+    d.halo.material.opacity = 0.35 + 0.55 * e * (0.8 + 0.2 * Math.sin(t * 2.4 + nd.position.x));
+    d.halo.scale.setScalar(2.1 + e * 0.9);
+  }
+  for (const s of Object.values(streams)) {
+    s.acc += dt * s.rate;
+    while (s.acc >= 1) { s.acc -= 1; spawnPulse(s, s.color); }
+  }
+  for (let i = pulses.length - 1; i >= 0; i--) {
+    const p = pulses[i]; p.t += dt * p.speed;
+    if (p.t >= 1) { scene.remove(p.sp); p.sp.material.dispose(); pulses.splice(i, 1); continue; }
+    p.s.curve.getPoint(p.t, p.sp.position);
+    p.sp.material.opacity = Math.sin(p.t * Math.PI);
+  }
   for (const o of orbs) {
-    o.p += dt * 2.2;
-    o.orb.position.set(o.f.position.x + Math.cos(o.p) * 0.8, 2.3 + Math.sin(o.p * 1.7) * 0.25, o.f.position.z + Math.sin(o.p) * 0.8);
+    o.p += dt * 2;
+    o.orb.position.set(o.nd.position.x + Math.cos(o.p) * 0.95, o.nd.position.y + 0.3 + Math.sin(o.p * 2) * 0.15, o.nd.position.z + Math.sin(o.p) * 0.95);
   }
-  holo.rotation.y = Math.sin(t * 0.25) * 0.5;
-  holo.lookAt(camera.position.x, holo.position.y, camera.position.z);
-  const vb = vault.userData.body;
-  vb.material.emissiveIntensity = Math.max(0.12, vb.material.emissiveIntensity * 0.985);
-  vault.scale.setScalar(1 + 0.025 * Math.max(0, Math.sin(t * 2.4)) ** 8);
-  if (confetti) {
-    const p = confetti.points.geometry.attributes.position;
-    confetti.vel.forEach((v, i) => { v[1] -= 6 * dt; p.array[i * 3] += v[0] * dt; p.array[i * 3 + 1] = Math.max(0.05, p.array[i * 3 + 1] + v[1] * dt); p.array[i * 3 + 2] += v[2] * dt; });
-    p.needsUpdate = true; confetti.life -= dt * 0.4; confetti.points.material.opacity = Math.max(0, confetti.life);
-    if (confetti.life <= 0) { scene.remove(confetti.points); confetti = null; }
+  for (let i = bursts.length - 1; i >= 0; i--) {
+    const b = bursts[i]; b.life -= dt;
+    const a = b.p.geometry.attributes.position;
+    for (let k = 0; k < b.vel.length; k++) {
+      const v = b.vel[k]; v[1] -= dt * 1.2;
+      a.array[k * 3] += v[0] * dt; a.array[k * 3 + 1] += v[1] * dt; a.array[k * 3 + 2] += v[2] * dt;
+    }
+    a.needsUpdate = true; b.p.material.opacity = Math.max(0, b.life / 2.2);
+    if (b.life <= 0) { scene.remove(b.p); b.p.geometry.dispose(); b.p.material.dispose(); bursts.splice(i, 1); }
   }
-  ripples = ripples.filter((r) => { r.life -= dt * 0.6; r.m.scale.setScalar(1 + (1 - r.life) * 5); r.m.material.opacity = r.life; if (r.life <= 0) { scene.remove(r.m); return false; } return true; });
-  const regime = team && team.scene ? team.scene.regime : "quiet", ap = ambient.geometry.attributes.position, a = ap.array;
-  const sp = { trending: 1.2, ranging: 0.25, volatile: 2.4, mixed: 0.5, quiet: 0.2 }[regime] || 0.4;
-  for (let i = 0; i < a.length; i += 3) {
-    if (regime === "volatile") { a[i] += (Math.random() - 0.5) * sp * dt * 4; a[i + 1] -= sp * dt * 2; }
-    else if (regime === "trending") { a[i + 1] += sp * dt * (team.scene.consensus >= 0 ? 1 : -1); a[i] += 0.2 * dt; }
-    else { a[i] += Math.sin(t * 0.3 + i) * sp * dt; a[i + 1] += Math.cos(t * 0.2 + i) * sp * dt * 0.3; }
-    if (a[i + 1] > 12) a[i + 1] = 0; if (a[i + 1] < 0) a[i + 1] = 12;
-    if (a[i] > 15) a[i] = -15; if (a[i] < -15) a[i] = 15;
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i]; r.t += dt * 0.6;
+    const k = 0.4 + r.t * ORBIT.rx * 1.1;
+    r.m.scale.set(k, k, 1); r.m.material.opacity = Math.max(0, 0.9 - r.t);
+    if (r.t >= 0.9) { scene.remove(r.m); r.m.geometry.dispose(); r.m.material.dispose(); ripples.splice(i, 1); }
   }
-  ap.needsUpdate = true;
-  keyLight.intensity = regime === "volatile" && Math.random() < 0.004 ? 5 : 1.6 + (keyLight.intensity - 1.6) * 0.9;
+  scene.userData.pool.material.opacity = 0.35 + 0.35 * u.uGlow.value;
+  scene.userData.pool.material.color.copy(tint).multiplyScalar(0.55);
 }
 
-// ---------- mount ----------
 function resize() {
-  const W = box.clientWidth, H = box.clientHeight;
-  if (!W || !H) return;
-  renderer.setSize(W, H, false);
-  camera.aspect = W / H;
-  camera.fov = W < 600 ? 58 : 45;
+  const w = box.clientWidth || 300, h = box.clientHeight || 300;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.position.setLength(fitDistance());
   camera.updateProjectionMatrix();
-  dirty = true; if (!running && team) renderer.render(scene, camera);
+  kick();
 }
 function pickAt(ev) {
   const r = renderer.domElement.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
-  for (const hit of ray.intersectObjects(scene.children, true)) {
-    let o = hit.object;
-    while (o && !(o.userData && o.userData.hero)) o = o.parent;
-    if (o) return o.userData.hero;
-  }
-  return null;
+  const hit = ray.intersectObjects(Object.values(nodes).map((n) => n.userData.icon), false)[0];
+  return hit ? hit.object.userData.id : null;
 }
 function mount(container, pick) {
   if (!supported()) return false;
   box = container; onPick = pick;
-  try {
-    renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
-  } catch { return false; }
+  try { renderer = new T.WebGLRenderer({ antialias: true, powerPreference: "high-performance" }); } catch { return false; }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
-  renderer.toneMapping = T.ACESFilmicToneMapping;
   renderer.domElement.className = "hq3d-canvas";
-  overlay = document.createElement("div"); overlay.className = "hq-overlay";
+  overlay = document.createElement("div"); overlay.className = "hq-overlay vx-overlay";
   tip = document.createElement("div"); tip.className = "hq3d-tip"; tip.hidden = true;
   box.replaceChildren(renderer.domElement, overlay, tip);
   box.setAttribute("role", "img");
-  camera = new T.PerspectiveCamera(45, 1, 0.1, 200);
-  camera.position.set(0, 9.5, 16.5);
-  build();
-  controls = new T.OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 1.6, -0.5);
-  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
-  controls.minDistance = 7; controls.maxDistance = 30; controls.maxPolarAngle = 1.42;
-  controls.autoRotate = !REDUCED; controls.autoRotateSpeed = 0.35;
-  controls.addEventListener("start", () => { controls.autoRotate = false; });
-  controls.update();
-  // Tiny frame timer (THREE.Clock is deprecated).
   clock = { last: performance.now(), elapsedTime: 0,
     getDelta() { const n = performance.now(), d = (n - this.last) / 1000; this.last = n; this.elapsedTime += d; return d; } };
+  camera = new T.PerspectiveCamera(42, 1, 0.1, 200);
+  build();
+  controls = new T.OrbitControls(camera, renderer.domElement);
+  resetView();
+  controls.enableDamping = true; controls.dampingFactor = 0.08; controls.enablePan = false;
+  controls.minDistance = 9; controls.maxDistance = 42; controls.maxPolarAngle = 1.55; controls.minPolarAngle = 0.35;
+  controls.autoRotateSpeed = 0.28;
+  controls.addEventListener("start", () => { controls.autoRotate = false; });
   let down = null;
-  renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; });
+  renderer.domElement.addEventListener("pointerdown", (e) => { down = [e.clientX, e.clientY]; kick(); });
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 6) return;
     const id = pickAt(e); if (id && heroesById[id]) onPick(heroesById[id]);
@@ -472,13 +469,21 @@ function mount(container, pick) {
     tip.hidden = !h;
     if (h) { tip.textContent = `${h.name}: ${h.thought || h.mood}`; tip.style.left = (e.offsetX + 14) + "px"; tip.style.top = (e.offsetY + 10) + "px"; }
   });
+  controls.addEventListener("change", kick);
   new ResizeObserver(resize).observe(box);
   new IntersectionObserver((es) => { visible = es[0].isIntersecting; kick(); }).observe(box);
   document.addEventListener("visibilitychange", kick);
   resize();
   return true;
 }
-function resetView() { camera.position.set(0, 9.5, 16.5); controls.target.set(0, 1.6, -0.5); controls.autoRotate = !REDUCED; dirty = true; }
+// Far enough back that the whole orbit (and its labels) and the full column fit the view.
+function fitDistance() {
+  const t = Math.tan((camera.fov * Math.PI) / 360), aspect = camera.aspect || 1;
+  return Math.max((H + 0.2) / t, (ORBIT.rx + (SMALL ? 0.7 : 1.3)) / (t * aspect));
+}
+function resetView() {
+  const d = fitDistance();
+  camera.position.set(0, d * 0.3, d); controls.target.set(0, 0.6, 0); controls.autoRotate = !REDUCED; kick();
+}
 
 window.HQ3D = { mount, update, setBars, resetView, supported };
-window.dispatchEvent(new Event("hq3d-ready"));

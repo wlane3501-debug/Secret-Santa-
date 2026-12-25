@@ -51,28 +51,62 @@
         <button class="btn primary" type="button" id="welcome-ok">Got it</button>
       </div>
 
+      <div class="cmd" id="cmd">
+        <div class="card hq-card cmd-stage">
+          <div class="cmd-head">
+            <div class="cmd-id">
+              <div class="kicker"><span class="live-dot" aria-hidden="true"></span><span id="cmd-kicker">The desk · live</span></div>
+              <h2 class="cmd-title">Hero <b>Core</b></h2>
+              <div class="cmd-sub">Eleven heroes. One shared decision.</div>
+              <div class="cmd-meta mono" id="cmd-meta"></div>
+            </div>
+            <div class="cmd-chips" id="cmd-chips" aria-label="How the team feels right now"></div>
+          </div>
+          <div class="hq" id="hq"></div>
+          <div class="cmd-foot">
+            <div class="hq-tools">
+              <button class="btn tiny" type="button" id="hq-reset" hidden>Reset view</button>
+              <button class="btn tiny" type="button" id="hq-mode" aria-pressed="true">3D</button>
+            </div>
+            <ol class="pipeline" id="pipeline" aria-label="Where the team is in its routine"></ol>
+            <span class="weather mono" id="weather"></span>
+          </div>
+          <details class="hq-help"><summary>What am I looking at?</summary><p class="muted small hq-legend" id="hq-legend">The glowing column in the middle is the team's decision forming. It turns green when the team leans buy, red when it leans sell, and spins faster when the market gets jumpy. Each ring on the orbit is a hero; analysts send streams of light into the core when they make a call (green buy, red sell, grey waiting). Their messages pop up next to them. A win bursts gold from the core; a loss sends a red ripple round the orbit. Teal sparks mean a hero's Gemini research has reported. Drag to look around, scroll or pinch to zoom, tap a hero to meet them.</p></details>
+        </div>
+
+        <aside class="cmd-rail">
+          <button type="button" class="card equity-hero perf-open" aria-haspopup="dialog" aria-label="This desk results. Open top earners and losers">
+            <div class="kicker" id="hero-label">This desk today</div>
+            <div id="hero" class="hero">—</div>
+            <div id="hero-sub" class="hero-sub"></div>
+            <canvas class="hero-spark" id="hero-spark" aria-hidden="true"></canvas>
+            <div id="desk-compare" class="desk-compare" aria-label="Stocks and crypto side by side"></div>
+            <div id="acct-line" class="muted small acct-line"></div>
+            <div class="perf-hint">Winners, losers &amp; this week's review ›</div>
+          </button>
+          <div class="rail-stats" id="rail-stats"></div>
+          <div class="card guard-card">
+            <div class="kicker">Risk guard</div>
+            <h3 class="guard-title">It checks. <b>Then it trades.</b></h3>
+            <ul class="guard" id="guard"></ul>
+          </div>
+        </aside>
+
+        <div class="card cmd-timeline">
+          <div class="tl-head"><div class="kicker">Today, minute by minute</div>
+            <div class="tl-legend muted small"><span><i class="tl-k line"></i>balance</span><span><i class="tl-k buy"></i>bought</span><span><i class="tl-k win"></i>won</span><span><i class="tl-k loss"></i>lost</span></div></div>
+          <canvas id="timeline" class="timeline" role="img" aria-label="Today's balance with each trade marked"></canvas>
+        </div>
+        <div class="tape" id="tape" aria-label="Watchlist prices"><div class="tape-run" id="tape-run"></div></div>
+      </div>
+
       <div class="card status-card" id="status-card"></div>
-
-      <button type="button" class="card equity-hero perf-open" aria-haspopup="dialog" aria-label="This desk results. Open top earners and losers">
-        <div class="label" id="hero-label">This desk today</div>
-        <div id="hero" class="hero">—</div>
-        <div id="hero-sub" class="hero-sub"></div>
-        <div id="desk-compare" class="desk-compare" aria-label="Stocks and crypto side by side"></div>
-        <div id="acct-line" class="muted small acct-line"></div>
-        <div class="perf-hint">Winners, losers &amp; this week's review ›</div>
-      </button>
-
-      <div class="kpi-grid" id="kpis"></div>
-
-      <div class="card hq-card">
-        <div class="card-head"><h2>The team at work</h2>
-          <div class="hq-tools"><span class="weather" id="weather"></span>
-            <button class="btn tiny" type="button" id="hq-reset" hidden>Reset view</button>
-            <button class="btn tiny" type="button" id="hq-mode" aria-pressed="true">3D</button></div></div>
-        <div class="hq" id="hq"></div>
-        <details class="hq-help"><summary>What am I looking at?</summary><p class="muted small hq-legend" id="hq-legend">Beams carry each hero's call to the Commander (▲ green buy, ▼ red sell, grey waiting). The hologram on the table shows live candles of the stock the team is watching. Gold pulses run to the vault when a trade goes through; teal orbs mean a hero's Gemini research has reported. Drag to look around, scroll or pinch to zoom, tap a hero to meet them.</p></details>
+      <div class="card radio-card">
+        <div class="kicker">Team radio</div>
         <ul class="comms" id="comms" aria-live="polite" aria-label="Team radio"></ul>
       </div>
+
+      <div class="kpi-grid" id="kpis"></div>
 
       <div class="card">
         <div class="card-head">
