@@ -125,7 +125,8 @@ def main(argv=None) -> None:
     ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
     ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
 
-    sub.add_parser("diagnose", help="break down why the stock desk wins and loses, on months of real prices")
+    dg = sub.add_parser("diagnose", help="break down why the stock desk wins and loses, on months of real prices")
+    dg.add_argument("-v", "--verbose", action="store_true")
     ac = sub.add_parser("academy", help="classrooms of AI students test and invent day-trading methods")
     ac.add_argument("--generations", type=int, default=25)
     ac.add_argument("-v", "--verbose", action="store_true")

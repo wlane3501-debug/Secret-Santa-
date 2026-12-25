@@ -125,7 +125,8 @@ def live_journal() -> dict:
 
 
 def run(data: dict | None = None) -> dict:
-    data = data or nightly.cached_bars("stocks", [], 120)
+    if data is None:  # the overnight lab's cache of real 5-minute bars
+        data = pd.read_pickle(nightly.LAB_DIR / "bars_stocks.pkl")
     cfg = nightly.market_config("stocks")
     res = run_backtest(data, cfg)
     tr = res.trades
