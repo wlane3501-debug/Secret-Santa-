@@ -424,12 +424,34 @@ const Desk = (() => {
     const w = Math.min(1, Math.abs(v || 0) / maxAbs) * 40;
     return el("span", { class: "hbar" }, el("span", { class: v >= 0 ? "pos" : "neg", style: `width:${w}px` }));
   }
+  function analystCard(a) {
+    if (!a || !a.read) return null;
+    const r = a.read, list = (title, items) => items && items.length ? el("div", {}, el("h3", {}, title), el("ul", { class: "ks-list" }, items.map((t) => el("li", {}, t)))) : null;
+    const tone = { calm: "good", watch: "warning", warning: "serious", crash_risk: "critical" }[r.risk_level] || "warning";
+    const who = a.source === "claude"
+      ? `Claude Haiku analyst · ${new Date(a.time * 1000).toLocaleString()} · this read cost $${(a.usage && a.usage.cost_usd || 0).toFixed(4)} (total $${(a.spend_total_usd || 0).toFixed(3)})`
+      : "Rules-based analyst (free)";
+    return el("div", { class: "card analyst-card" },
+      el("div", { class: "label" }, "Your housing analyst · " + who),
+      el("h2", {}, r.headline), el("div", { class: "status " + tone }, (r.risk_level || "").replace("_", " ")),
+      el("p", {}, r.summary),
+      el("div", { class: "analyst-cols" },
+        list("Warning signs", r.warning_signs), list("Reassuring signs", r.reassuring_signs),
+        list("How to prepare", r.prepare_steps), list("Watch next", r.watch_next)),
+      r.bet_against_ideas && r.bet_against_ideas.length ? el("div", {}, el("h3", {}, "If you want to bet against housing"),
+        el("ul", { class: "ks-list" }, r.bet_against_ideas.map((b) => el("li", {}, el("b", {}, b.idea), ` · when: ${b.when} · risk: ${b.risk}`)))) : null,
+      a.kalshi && a.kalshi.length ? el("div", {}, el("h3", {}, "Housing bets open on Kalshi"),
+        el("ul", { class: "ks-list" }, a.kalshi.slice(0, 6).map((m) => el("li", {}, `${m.title}: market says ${Math.round(100 * m.yes)}% yes`)))) : null,
+      a.note ? el("p", { class: "muted small" }, a.note) : null,
+      el("p", { class: "muted small" }, "Numbers come from the data; the analyst explains them. Not financial advice, and crashes are hard to time."));
+  }
+
   function renderHousing() {
     if (!intel || !intel.housing) { fill($("house-body"), el("p", { class: "muted" }, "Loading…")); return; }
     const h = intel.housing, rp = h.replay || {};
     sourceNote($("house-note"), h.sample ? "Showing SAMPLE data: the price source couldn't be reached." : "Sources: Yahoo Finance prices" + (h.official_data ? " + FRED official housing data." : ". Add a free FRED_API_KEY to include mortgage rates, starts, permits, supply and delinquencies."));
     const levelIcon = { good: "●", warning: "▲", serious: "▲", critical: "⬣" }[h.tone] || "●";
-    fill($("house-body"),
+    fill($("house-body"), analystCard(h.analyst),
       el("div", { class: "house-top" },
         el("div", { class: "card gauge-card" }, el("div", { class: "muted small" }, "Housing stress gauge" + (h.as_of ? " · " + h.as_of : "")),
           el("div", { class: "stress-v" }, h.index == null ? "—" : Math.round(h.index), el("span", { class: "muted small" }, " / 100")),

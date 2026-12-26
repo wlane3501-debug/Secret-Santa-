@@ -23,6 +23,7 @@ from pathlib import Path
 
 from ..exchanges import ExchangePrices
 from .api import KalshiAPI, market_view, num
+from .lab import Lab
 from .models import MarketCalibration, Platt, brier, crypto_fair, fee, fee_each, kelly_stake, underlying_of
 from .scanner import MAX_DISAGREE, MIN_EDGE, scan
 
@@ -57,6 +58,8 @@ class KalshiBot:
         self.book = self._load("book.json", {"start": bankroll, "cash": bankroll, "bets": [], "day": None,
                                              "day_start": bankroll})
         self.windows: list[dict] = self._load("windows.json", [])
+        self.lab = Lab(self._load("lab.json", None))
+        self.housing_markets: list[dict] = []  # for the housing analyst  # small test bets on every kind of market
         self.pending: list[dict] = self._load("pending.json", [])     # snapshots waiting for a result
         self.learn = self._load("learn.json", {"pairs": {"15m": [], "crypto": []}, "calib": []})
         self.learn.setdefault("studied", [])        # settled markets already learned from (history study)
@@ -95,6 +98,8 @@ class KalshiBot:
     def _persist(self) -> None:
         self._save("book.json", self.book)
         self._save("windows.json", self.windows[-2000:])
+        self.lab.s["bets"] = self.lab.s["bets"][-5000:]
+        self._save("lab.json", self.lab.s)
         self._save("pending.json", self.pending[-20000:])
         self.learn["pairs"] = {k: v[-5000:] for k, v in self.learn["pairs"].items()}
         self.learn["calib"] = self.learn["calib"][-60000:]
@@ -311,6 +316,12 @@ class KalshiBot:
                 if placed >= 5:
                     break
             self.scan_stats["placed"] = placed
+            self.scan_stats["lab_placed"] = self.lab.run(events, now)
+            try:
+                from ..housing_analyst import housing_markets
+                self.housing_markets = housing_markets(events)
+            except Exception as e:
+                log.debug("housing markets: %s", e)
 
     # -- studying settled markets (learns every category without waiting weeks) -----------------------
     def _study_safe(self) -> None:
@@ -452,7 +463,8 @@ class KalshiBot:
             due_bets = [b for b in self.book["bets"] if b["status"] == "open" and b["close"] <= now]
             due_snaps = [s for s in self.pending if s["close"] <= now - 60][:1500]
             due_wins = [w for w in self.windows if w["result"] is None and w["close"] <= now - 30]
-        tickers = set(s["ticker"] for s in due_snaps) | set(w["ticker"] for w in due_wins)
+            due_lab = self.lab.due(now)
+        tickers = set(s["ticker"] for s in due_snaps) | set(w["ticker"] for w in due_wins) | {b["ticker"] for b in due_lab}
         for b in due_bets:
             tickers |= {l["ticker"] for l in b["legs"]} if b["legs"] else {b["ticker"]}
         if not tickers:
@@ -461,6 +473,11 @@ class KalshiBot:
         with self.lock:
             for b in due_bets:
                 self._settle_bet(b, res)
+            for b in due_lab:
+                r = self._settled(res.get(b["ticker"]))
+                if r is None and b["close"] < now - 3 * 86400:
+                    r = "void"  # never resolved: refund rather than leave it open forever
+                self.lab.settle(b, r)
             for w in due_wins:
                 r = self._settled(res.get(w["ticker"]))
                 if r in ("yes", "no"):
@@ -563,6 +580,7 @@ class KalshiBot:
                 "opportunities": self.opps[:25], "scan": self.scan_stats, "next_scan_in": max(0, round(self.last_scan + self.scan_minutes * 60 - now)),
                 "open_bets": [b for b in bets if b["status"] == "open"][-30:][::-1],
                 "settled_bets": [b for b in bets if b["status"] != "open"][-40:][::-1],
+                "lab": self.lab.state(),
                 "learning": {"model": {k: v.state() for k, v in self.platt.items()},
                              "brier_15m": round(brier(pairs15), 4) if pairs15 else None,
                              "snapshots_waiting": len(self.pending), "markets_measured": len(self.learn["calib"]),

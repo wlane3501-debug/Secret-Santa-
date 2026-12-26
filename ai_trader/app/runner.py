@@ -179,6 +179,12 @@ class DeskRunner:
             try:
                 pulse = consumer_pulse(self.sources)
                 house = housing_watch(self.sources)
+                try:
+                    from ..housing_analyst import analyze
+                    km = getattr(self.kalshi, "housing_markets", None) if self.kalshi else None
+                    house["analyst"] = analyze(house, km)
+                except Exception as e:
+                    log.warning("housing analyst failed: %s", e)
                 if not pulse["offline"]:
                     pulse["ai_brief"] = self.research.brief("consumer", gemini_prompt(pulse))
                 result = {"consumer": pulse, "housing": house, "updated": time.time(), "status": "ready",

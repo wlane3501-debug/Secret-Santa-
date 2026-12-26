@@ -138,12 +138,35 @@ window.Kalshi = (() => {
           el("li", {}, "Real money would need 200+ settled bets with a proven edge, your own Kalshi keys, and your go-ahead."))));
   }
 
+  function lab(s) {
+    const L = s.lab;
+    if (!L) return null;
+    const strat = { favorite: "Favorite", longshot: "Long shot", tossup: "50/50 (control)" };
+    const rows = (L.cells || []).slice().sort((a, b) => (b.settled - a.settled) || a.category.localeCompare(b.category));
+    return el("div", { class: "card" },
+      el("div", { class: "label" }, "Test lab · $5 bets on every kind of market"),
+      el("p", { class: "muted small" }, `Its own $${L.start} paper bankroll, separate from the main bot. Tries three simple strategies in every Kalshi category to see what actually wins after fees.`),
+      el("div", { class: "ks-lab-stats" },
+        el("div", {}, el("div", { class: "label" }, "Lab balance"), el("b", { class: tone(L.pnl) }, money(L.equity)), el("div", { class: "muted small" }, signedMoney(L.pnl))),
+        el("div", {}, el("div", { class: "label" }, "Categories tested"), el("b", {}, String(L.categories))),
+        el("div", {}, el("div", { class: "label" }, "Open / settled"), el("b", {}, `${L.open} / ${L.settled}`))),
+      rows.length ? el("table", { class: "ks-table" },
+        el("tr", {}, el("th", {}, "Category"), el("th", {}, "Strategy"), el("th", {}, "Bets"), el("th", {}, "Won"), el("th", {}, "Return")),
+        rows.slice(0, 45).map((c) => el("tr", {},
+          el("td", {}, c.category), el("td", {}, strat[c.strategy] || c.strategy),
+          el("td", {}, `${c.settled}${c.open ? ` (+${c.open} open)` : ""}`),
+          el("td", {}, c.settled ? `${Math.round(100 * c.won / c.settled)}%` : "—"),
+          el("td", { class: tone(c.roi_pct || 0) }, c.roi_pct == null ? "—" : `${c.roi_pct > 0 ? "+" : ""}${c.roi_pct}%${c.promising ? " ★" : ""}`))))
+        : el("p", { class: "muted" }, "First test bets go in at the next scan."),
+      el("p", { class: "muted small" }, "★ = promising: 60+ settled bets and still positive at 95% confidence."));
+  }
+
   function render() {
     const box = $("ks-body");
     if (!st) return;
     if (st.enabled === false) return fill(box, el("div", { class: "card" }, el("h2", {}, "Kalshi bot"),
       el("p", { class: "muted" }, st.reason || "The Kalshi bot runs with the Stocks desk. Switch to Stocks at the top.")));
-    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), best(st)), el("div", {}, learning(st), bets(st))));
+    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), best(st), lab(st)), el("div", {}, learning(st), bets(st))));
   }
   return { poll };
 })();

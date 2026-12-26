@@ -984,3 +984,13 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .hg-t { text-align: center; font-variant-numeric: tabular-nums; font-size: 10px; }
 .hg-t.up { color: var(--good-text); } .hg-t.down { color: var(--bad-text); }
 .ks-chips .pill { font-size: 11px; font-weight: 600; padding: 2px 8px; }
+
+.ks-table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin-top: 10px; }
+.ks-table th { text-align: left; color: var(--muted, #8b93a7); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.08); }
+.ks-table td { padding: 6px 4px; border-bottom: 1px solid rgba(255,255,255,.05); }
+.ks-lab-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 8px; }
+.ks-lab-stats b { font-size: 18px; }
+
+.analyst-card h2 { margin: 6px 0 4px; }
+.analyst-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
+@media (max-width: 700px) { .analyst-cols { grid-template-columns: 1fr; } }

@@ -205,3 +205,39 @@ def test_history_study_lets_it_bet_on_any_category(tmp_path):
     # survives a restart
     again = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW)
     assert again.calib.estimate("Sports", 0.15)[1] == 200 and again.learn["study"]["markets"] == 200
+
+
+def test_lab_tests_every_category_and_strategy(tmp_path):
+    from ai_trader.kalshi.lab import Lab
+    evs = []
+    for i, cat in enumerate(["Sports", "Politics", "Climate and Weather", "Economics"]):
+        evs.append({"event_ticker": f"E{i}a", "category": cat, "markets": [mk(f"F{i}", f"E{i}a", 0.86, 0.88, NOW + 7200)]})
+        evs.append({"event_ticker": f"E{i}b", "category": cat, "markets": [mk(f"L{i}", f"E{i}b", 0.10, 0.12, NOW + 7200)]})
+        evs.append({"event_ticker": f"E{i}c", "category": cat, "markets": [mk(f"T{i}", f"E{i}c", 0.49, 0.51, NOW + 7200)]})
+    evs.append({"event_ticker": "KXMVE-1", "category": "Sports", "markets": [mk("P", "KXMVE-1", .49, .51, NOW + 7200)]})
+    lab = Lab()
+    assert lab.run(evs, NOW) == 12                      # 4 categories x 3 strategies, parlay skipped
+    sides = {(b["category"], b["strategy"]): (b["side"], b["price"]) for b in lab.s["bets"]}
+    assert sides[("Sports", "favorite")] == ("yes", 0.88)
+    assert sides[("Sports", "longshot")] == ("yes", 0.12) and sides[("Sports", "tossup")] == ("yes", 0.51)
+    assert all(b["cost"] <= 5.5 for b in lab.s["bets"])
+    assert lab.run(evs, NOW + 60) == 0                  # one bet per cell every 6 hours
+    for b in lab.s["bets"]:
+        lab.settle(b, "yes")
+    st = lab.state()
+    assert st["settled"] == 12 and st["categories"] == 4 and len(st["cells"]) == 12 and st["pnl"] > 0
+
+
+def test_bot_runs_lab_and_settles_it(tmp_path):
+    api = FakeAPI()
+    api.evs = [{"event_ticker": "W1", "series_ticker": "KXHIGHNY", "category": "Climate and Weather",
+                "markets": [mk("WX", "W1", 0.86, 0.88, NOW + 7200)]}]
+    bot = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW)
+    bot.run_scan(NOW)
+    assert bot.scan_stats["lab_placed"] == 1 and bot.lab.s["bets"][0]["category"] == "Climate and Weather"
+    api.store["WX"] = mk("WX", "W1", 0, 0, NOW + 7200, status="finalized", result="yes")
+    bot.clock = lambda: NOW + 8000
+    bot.settle(NOW + 8000)
+    assert bot.lab.s["bets"][0]["status"] == "won"
+    bot._persist()
+    assert KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW).lab.state()["settled"] == 1

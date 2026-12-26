@@ -146,3 +146,49 @@ def test_trade_odds_replays_history_and_blocks_bad_bets():
     g = to.gate(bad, None)
     assert g and g["block"] and g["why"].startswith("trade odds")
     assert to.odds("NEW", 1, 100, 99, 101) is None  # not enough history yet: never blocks
+
+
+def _house(sample=False):
+    return {"as_of": "2026-12-24", "index": 62.0, "level": "Warning", "week_change": 4.5, "enter_at": 65, "sample": sample,
+            "drivers": [{"label": "Home builders", "score": 81.0}, {"label": "10-year Treasury yield", "score": 22.0}],
+            "market": {"ITB": {"name": "Home builders", "last": 95.1, "chg_1m": -6.2, "chg_1y": -12.0}},
+            "replay": {"inverse_etf": {"label": "Inverse ETF", "return_pct": -30.1, "n_trades": 9, "win_rate": 33.3, "open": None}},
+            "official_data": False}
+
+
+def test_housing_analyst_rules_fallback_and_cache(tmp_path):
+    from ai_trader.housing_analyst import analyze
+    p = tmp_path / "a.json"
+    out = analyze(_house(), [{"title": "Case-Shiller up?", "yes": 0.4, "ticker": "X", "close": 0, "volume": 9}], path=p, client=None)
+    assert out["source"] == "rules" and out["read"]["risk_level"] == "warning"
+    assert "Home builders is at 81/100" in out["read"]["warning_signs"]
+    assert out["facts"]["kalshi_housing_markets"][0]["yes_price"] == 0.4
+    assert out["facts"]["paper_bet_against_housing_replay"]["Inverse ETF"]["trades"] == 9
+    assert analyze(_house(), path=p, client=None)["time"] == out["time"]  # cached for the day
+
+
+def test_housing_analyst_uses_claude_haiku(tmp_path):
+    import json as _j
+    from types import SimpleNamespace as NS
+    from ai_trader.housing_analyst import MODEL, analyze
+    sent = {}
+
+    class Msgs:
+        def create(self, **kw):
+            sent.update(kw)
+            body = {"headline": "h", "risk_level": "calm", "summary": "s", "warning_signs": [], "reassuring_signs": [],
+                    "prepare_steps": [], "bet_against_ideas": [], "watch_next": []}
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=_j.dumps(body))],
+                      usage=NS(input_tokens=2000, output_tokens=600))
+
+    out = analyze(_house(), path=tmp_path / "a.json", client=NS(messages=Msgs()))
+    assert sent["model"] == MODEL == "claude-haiku-5-5" and sent["output_config"]["effort"] == "low"
+    assert sent["output_config"]["format"]["type"] == "json_schema"
+    assert out["source"] == "claude" and out["read"]["risk_level"] == "warning"   # the gauge, not the model, sets the level
+    assert out["usage"]["cost_usd"] == 0.0005 and out["runs"] == 1
+
+    class Bad:
+        def create(self, **kw):
+            return NS(stop_reason="max_tokens", content=[], usage=NS(input_tokens=1, output_tokens=1))
+    out2 = analyze(_house(), path=tmp_path / "b.json", client=NS(messages=Bad()))
+    assert out2["source"] == "rules" and "failed" in out2["note"]
