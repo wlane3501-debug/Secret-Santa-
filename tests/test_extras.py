@@ -203,3 +203,23 @@ def test_max_positions_scales_position_size():
     assert abs(s.risk.max_position_pct - 0.10) < 1e-9 and s.risk.max_gross_exposure == 1.0
     assert c.risk.max_position_pct <= 0.10 and c.risk.max_gross_exposure == 0.30
     assert len(CRYPTO_DEFAULT) >= 15
+
+
+def test_correlation_shield_blocks_the_same_bet_twice():
+    import numpy as np
+    import pandas as pd
+    from types import SimpleNamespace as NS
+    from ai_trader.correlation import CorrelationShield
+    rng = np.random.default_rng(1)
+    base = np.cumsum(rng.normal(0, 0.01, 300))
+    a, b, c = 100 * np.exp(base), 50 * np.exp(base + rng.normal(0, 0.001, 300)), 20 * np.exp(np.cumsum(rng.normal(0, 0.01, 300)))
+    desk = NS(portfolio=NS(all_positions=lambda: {"AAA": NS(direction=1)}))
+    sh = CorrelationShield(desk)
+    for i, t in enumerate(pd.date_range("2026-01-01", periods=300, freq="5min")):
+        for sym, px in (("AAA", a), ("BBB", b), ("CCC", c)):
+            sh.observe(sym, pd.Series({"close": px[i]}, name=t))
+    row = pd.Series(name=t, dtype=float)
+    assert sh.gate(NS(symbol="BBB", direction=1), row)["block"]          # twin of a held stock
+    assert sh.gate(NS(symbol="BBB", direction=-1), row) is None           # a hedge is fine
+    assert sh.gate(NS(symbol="CCC", direction=1), row) is None            # unrelated stock is fine
+    assert CorrelationShield(desk, mode="shrink").gate(NS(symbol="BBB", direction=1), row) is None  # no history yet
