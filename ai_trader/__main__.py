@@ -131,6 +131,7 @@ def main(argv=None) -> None:
     sub.add_parser("notes", help="write today's note to the Obsidian-friendly notes folder (~/.ai_trader/vault)")
     kb = sub.add_parser("kalshi", help="run only the Kalshi paper bot, printing what it does")
     kb.add_argument("--minutes", type=float, default=0, help="stop after this long (0 = keep running)")
+    kb.add_argument("-v", "--verbose", action="store_true")
     dg = sub.add_parser("diagnose", help="break down why the stock desk wins and loses, on months of real prices")
     dg.add_argument("-v", "--verbose", action="store_true")
     ac = sub.add_parser("academy", help="classrooms of AI students test and invent day-trading methods")
@@ -162,7 +163,7 @@ def main(argv=None) -> None:
         p.add_argument("-v", "--verbose", action="store_true")
 
     args = ap.parse_args(argv)
-    logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(asctime)s %(message)s")
+    logging.basicConfig(level=logging.INFO if getattr(args, "verbose", False) else logging.WARNING, format="%(asctime)s %(message)s")
     if args.cmd == "notes":
         from .vault import main as notes_main
         notes_main()
@@ -171,7 +172,6 @@ def main(argv=None) -> None:
         import time as _t
 
         from .kalshi.bot import KalshiBot
-        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
         bot, t0 = KalshiBot(), _t.time()
         while not args.minutes or _t.time() - t0 < args.minutes * 60:
             bot.step()
