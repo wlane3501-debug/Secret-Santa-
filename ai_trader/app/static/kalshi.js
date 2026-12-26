@@ -48,6 +48,26 @@ window.Kalshi = (() => {
     return el("div", { class: "rstat" }, el("div", { class: "rstat-k" }, k), el("div", { class: "rstat-v " + (t || "") }, v), el("div", { class: "rstat-s" }, sub));
   }
 
+  function btcReport(s) {
+    const r = s.btc15_report;
+    if (!r) return null;
+    const row = (label, g) => el("tr", {}, el("td", {}, label), el("td", { class: "r" }, String(g.bets)),
+      el("td", { class: "r" }, g.bets ? Math.round(100 * g.won / g.bets) + "%" : "—"),
+      el("td", { class: "r" }, g.avg_price == null ? "—" : C(g.avg_price)),
+      el("td", { class: "r " + tone(g.pnl) }, signedMoney(g.pnl)));
+    const verdict = r.warming_up ? `Learning: ${r.windows} of 40 windows measured before the check starts.`
+      : r.trusted ? `Our model has been at least as accurate as the market over the last ${r.windows} windows, so it keeps betting.`
+      : `The market has been more accurate than our model over the last ${r.windows} windows, so the bot is only watching until that changes.`;
+    return el("div", { class: "card" }, el("div", { class: "kicker" }, "How the Bitcoin bets are doing"),
+      el("p", {}, verdict),
+      r.model_brier != null ? el("p", { class: "muted small" }, `Accuracy score (lower is better): our model ${r.model_brier.toFixed(3)} · the market ${r.market_brier.toFixed(3)}.`) : null,
+      el("table", { class: "ks-table" }, el("thead", {}, el("tr", {}, el("th", {}, "Side bought"), el("th", { class: "r" }, "Bets"),
+        el("th", { class: "r" }, "Won"), el("th", { class: "r" }, "Avg price"), el("th", { class: "r" }, "Result"))),
+        el("tbody", {}, row("Underdog (under 50¢)", r.underdog), row("Favourite (50¢+)", r.favourite))),
+      el("p", { class: "muted small" }, "Why so many red rows: the bot mostly buys the cheaper side when it thinks the market overrates the favourite. A 25¢ bet only needs to win about 1 time in 4 to break even, and each win pays about 3 times the stake, so losing more often than winning can still come out ahead. " +
+        (r.half_size ? `Bets are half size until 200 have settled (${r.settled_bets} so far).` : "")));
+  }
+
   function btc(s) {
     const l = s.live15 || {};
     const card = el("div", { class: "card ks-btc" }, el("div", { class: "kicker" }, "Bitcoin · next 15 minutes"));
@@ -166,7 +186,7 @@ window.Kalshi = (() => {
     if (!st) return;
     if (st.enabled === false) return fill(box, el("div", { class: "card" }, el("h2", {}, "Kalshi bot"),
       el("p", { class: "muted" }, st.reason || "The Kalshi bot runs with the Stocks desk. Switch to Stocks at the top.")));
-    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), best(st), lab(st)), el("div", {}, learning(st), bets(st))));
+    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), btcReport(st), best(st), lab(st)), el("div", {}, learning(st), bets(st))));
   }
   return { poll };
 })();

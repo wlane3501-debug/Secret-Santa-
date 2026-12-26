@@ -92,7 +92,8 @@ def _peer(args, cfg) -> tuple[int, list[str] | None]:
             cmd += ["--symbols-file", str(wl)]
     else:
         cmd.append("--crypto")
-    n = getattr(args, "max_positions", None) or (2 if cfg.crypto else None)  # both desks share the limit
+    # the stock desk keeps its own limit (5, as in its start file); crypto takes this desk's
+    n = 5 if cfg.crypto else getattr(args, "max_positions", None)
     if n:
         cmd += ["--max-positions", str(n)]
     return port, cmd

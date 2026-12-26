@@ -197,7 +197,10 @@ class KalshiBot:
         else:
             price = opp["price"]
             cost_each = price + fee_each(price, opp.get("fee_mult", 1.0))
-            stake = kelly_stake(opp["fair"], cost_each, bank, self.limits["kelly"], self.limits["max_stake_pct"])
+            cap = self.limits["max_stake_pct"]
+            if opp.get("family") == "15m" and self._btc15_report_locked()["settled_bets"] < 200:
+                cap /= 2  # half-size Bitcoin bets until 200 have settled
+            stake = kelly_stake(opp["fair"], cost_each, bank, self.limits["kelly"], cap)
             count = int(min(opp["available"], stake // cost_each))
             if count < 1:
                 return None
@@ -244,7 +247,10 @@ class KalshiBot:
                 self.windows.append(w)
             if p is not None and w["p_mid"] is None and left <= 450:  # the model's call at mid-window
                 w["p_mid"], w["market_mid"] = round(p, 4), round(mid, 4)
-            if p is not None and w["bet"] is None and 120 <= left <= 780:
+            rep = self._btc15_report_locked()
+            if p is not None and w["bet"] is None and 120 <= left <= 780 and not rep["trusted"]:
+                decision = "watching only: the market has been more accurate than our model lately"
+            elif p is not None and w["bet"] is None and 120 <= left <= 780:
                 opp = self._btc15_opp(m, p, mid, q["median"])
                 if opp:
                     bet = self.place(opp, now)
@@ -260,6 +266,28 @@ class KalshiBot:
             self.live15 = {"status": "live", "ticker": m["ticker"], "target": m["floor"], "spot": q["median"],
                            "feeds": q["n"], "feed_prices": q["feeds"], "left": round(left), "yes_bid": m["yes_bid"],
                            "yes_ask": m["yes_ask"], "p_model": round(p, 4) if p else None, "decision": decision}
+
+    def _btc15_report_locked(self, last: int = 100, need: int = 40) -> dict:
+        """Who has been more accurate on the last 100 Bitcoin windows, our model or the market?
+        Bets are only placed while the model is at least as accurate (lower Brier score). Also how
+        the paper bets did on underdogs (the side the market priced under 50 cents) vs favourites."""
+        ws = [w for w in self.windows if w.get("result") in ("yes", "no") and w.get("p_mid") is not None
+              and w.get("market_mid") is not None][-last:]
+        y = [1.0 if w["result"] == "yes" else 0.0 for w in ws]
+        bm = sum((w["p_mid"] - o) ** 2 for w, o in zip(ws, y)) / len(ws) if ws else None
+        bk = sum((w["market_mid"] - o) ** 2 for w, o in zip(ws, y)) / len(ws) if ws else None
+        bets = [b for b in self.book["bets"] if b.get("family") == "15m" and b["status"] in ("won", "lost")]
+        def grp(g):
+            return {"bets": len(g), "won": sum(b["status"] == "won" for b in g),
+                    "avg_price": round(sum(b["price"] for b in g) / len(g), 3) if g else None,
+                    "pnl": round(sum(b.get("pnl") or 0 for b in g), 2)}
+        trusted = len(ws) < need or (bm is not None and bm <= bk)
+        return {"windows": len(ws), "model_brier": round(bm, 4) if bm is not None else None,
+                "market_brier": round(bk, 4) if bk is not None else None, "trusted": trusted,
+                "warming_up": len(ws) < need, "settled_bets": len(bets),
+                "underdog": grp([b for b in bets if b["price"] < 0.5]),
+                "favourite": grp([b for b in bets if b["price"] >= 0.5]),
+                "half_size": len(bets) < 200}
 
     def _btc15_opp(self, m: dict, p: float, mid: float, spot: float) -> dict | None:
         if abs(p - mid) > MAX_DISAGREE:
@@ -575,6 +603,7 @@ class KalshiBot:
                              "pnl": round(self.equity() - self.book["start"], 2),
                              "today": round(self.equity() - (self.book.get("day_start") or self.book["start"]), 2)},
                 "limits": self.limits, "scorecard": self.scorecard(), "live15": self.live15,
+                "btc15_report": self._btc15_report_locked(),
                 "windows": grid, "window_hit_rate": round(100 * sum(g["called"] for g in called) / len(called), 1)
                 if called else None,
                 "opportunities": self.opps[:25], "scan": self.scan_stats, "next_scan_in": max(0, round(self.last_scan + self.scan_minutes * 60 - now)),

@@ -241,3 +241,20 @@ def test_bot_runs_lab_and_settles_it(tmp_path):
     assert bot.lab.s["bets"][0]["status"] == "won"
     bot._persist()
     assert KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW).lab.state()["settled"] == 1
+
+
+def test_btc15_report_stops_betting_when_market_is_more_accurate():
+    from ai_trader.kalshi.bot import KalshiBot
+    import inspect
+    bot = KalshiBot.__new__(KalshiBot)
+    bot.windows = [{"result": "yes", "p_mid": 0.3, "market_mid": 0.8} for _ in range(50)]
+    bot.book = {"bets": [{"family": "15m", "status": "won", "price": 0.2, "pnl": 30.0},
+                         {"family": "15m", "status": "lost", "price": 0.3, "pnl": -10.0},
+                         {"family": "15m", "status": "won", "price": 0.6, "pnl": 6.0}]}
+    r = bot._btc15_report_locked()
+    assert r["model_brier"] > r["market_brier"] and not r["trusted"]
+    assert r["underdog"] == {"bets": 2, "won": 1, "avg_price": 0.25, "pnl": 20.0} and r["half_size"]
+    bot.windows = [{"result": "yes", "p_mid": 0.7, "market_mid": 0.6} for _ in range(50)]
+    assert bot._btc15_report_locked()["trusted"]
+    bot.windows = bot.windows[:10]
+    assert bot._btc15_report_locked()["warming_up"]
