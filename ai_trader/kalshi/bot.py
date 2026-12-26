@@ -366,7 +366,9 @@ class KalshiBot:
                 break
             self.study_progress["done"] = i + 1
             try:
-                cs = api.candles(series, ticker, close - (hours_before + 2) * 3600, close - hours_before * 3600)
+                # Kalshi only stores an hour when something changed, so look back a day and carry the
+                # last two-sided quote forward to "3 hours before close".
+                cs = api.candles(series, ticker, close - (hours_before + 24) * 3600, close - hours_before * 3600)
             except Exception as e:
                 log.debug("candles %s: %s", ticker, e)
                 continue
