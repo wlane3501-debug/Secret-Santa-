@@ -8,9 +8,10 @@ Three kinds of edge, from most to least trustworthy:
 2. "crypto": Bitcoin/Ethereum/... price markets, priced from the live 3-exchange price and recent
    volatility. The model's view is blended with the market's own price (the crowd is often right),
    and recalibrated from the bot's own track record once it has one.
-3. "calibration": any other market, but only once the bot has measured on Kalshi itself that
-   markets in that category and price band resolve YES more (or less) often than their price says,
-   by more than the fee.
+3. "calibration": ANY other market on Kalshi (sports, politics, weather, economics, culture, ...),
+   but only once the bot has measured, from thousands of settled Kalshi markets, that markets in
+   that category and price band resolve YES more (or less) often than their price says, by more
+   than the fee. Every category is scanned every time; it bets where the numbers say there's edge.
 """
 
 from __future__ import annotations
@@ -96,7 +97,7 @@ def scan(events: list[dict], now: float, spots: dict[str, float], vols: dict[str
                 why = (f"{base} ${spots[base]:,.0f} vs strike; model {pm:.0%} (raw {raw:.0%}), market {mid:.0%}, "
                        f"blended {p:.0%}")
             # 3. measured mispricing for this category and price band
-            elif v["close"] - now < 48 * 3600 and (v["volume"] or 0) >= 100:
+            elif 3600 <= v["close"] - now <= 24 * 3600 and (v["volume"] or 0) >= 100:  # the window it measured
                 est, n = calib.estimate(category, mid)
                 if est is None:
                     continue

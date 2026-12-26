@@ -96,6 +96,11 @@ class KalshiAPI:
                 break
         return out
 
+    def candles(self, series: str, ticker: str, start: int, end: int, period: int = 60) -> list[dict]:
+        """Hourly (period=60) price history of one market: yes_bid / yes_ask open-high-low-close."""
+        return self.get(f"/series/{series}/markets/{ticker}/candlesticks", start_ts=int(start), end_ts=int(end),
+                        period_interval=period).get("candlesticks") or []
+
     def market(self, ticker: str) -> dict:
         return self.get(f"/markets/{ticker}").get("market") or {}
 

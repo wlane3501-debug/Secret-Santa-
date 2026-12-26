@@ -160,3 +160,48 @@ def test_scan_places_bundle_and_settles_it(tmp_path):
     bot.settle(NOW + 8000)
     b = bot.book["bets"][0]
     assert b["status"] == "won" and math.isclose(b["payout"], b["count"]) and b["pnl"] > 0
+
+
+class HistoryAPI(FakeAPI):
+    """Settled Sports markets where 15c long shots won 40% of the time (underpriced)."""
+
+    def __init__(self, n=200):
+        super().__init__()
+        self.settled = []
+        for i in range(n):
+            close = NOW - 86400 - i * 600
+            self.settled.append({"event_ticker": f"KXGAME-{i}", "series_ticker": "KXGAME", "category": "Sports",
+                                 "markets": [mk(f"G{i}", f"KXGAME-{i}", 0.14, 0.16, close, status="finalized",
+                                                result="yes" if i % 5 < 2 else "no")]})
+        self.settled.append({"event_ticker": "KXMVE-1", "category": "Sports", "markets": [mk("P1", "KXMVE-1", .1, .2, NOW - 90000, status="finalized", result="yes")]})
+
+    def get(self, path, **p):
+        self.calls += 1
+        if path == "/events":
+            return {"events": self.settled, "cursor": None}
+        if path.endswith("/candlesticks"):
+            return {"candlesticks": [{"end_period_ts": p["end_ts"], "yes_bid": {"close_dollars": "0.1400"},
+                                      "yes_ask": {"close_dollars": "0.1600"}}]}
+        return {}
+
+    def candles(self, series, ticker, start, end, period=60):
+        return self.get(f"/series/{series}/markets/{ticker}/candlesticks", start_ts=start, end_ts=end)["candlesticks"]
+
+
+def test_history_study_lets_it_bet_on_any_category(tmp_path):
+    api = HistoryAPI()
+    bot = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW)
+    st = bot.study_history(NOW)
+    assert st["markets"] == 200 and st["categories"] == 1          # parlay skipped
+    assert bot.study_history(NOW)["new"] == 0                       # never studies the same market twice
+    est, n = bot.calib.estimate("Sports", 0.15)
+    assert n == 200 and est > 0.30
+    assert any(c["edge"] for c in bot.calib.table())
+    ev = {"event_ticker": "KXGAME-X", "series_ticker": "KXGAME", "category": "Sports", "markets": [
+        mk("GX", "KXGAME-X", 0.15, 0.16, NOW + 5 * 3600, volume=5000),
+        mk("GY", "KXGAME-X", 0.15, 0.16, NOW + 5 * 86400, volume=5000)]}   # too far out: not what it measured
+    opps, _ = scan([ev], NOW, {}, {}, {}, bot.calib)
+    assert [(o["ticker"], o["side"], o["kind"]) for o in opps] == [("GX", "yes", "calibration")]
+    # survives a restart
+    again = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW)
+    assert again.calib.estimate("Sports", 0.15)[1] == 200 and again.learn["study"]["markets"] == 200

@@ -197,10 +197,13 @@ class MarketCalibration:
         bias = (y - sp) / (n + 60)
         return min(0.99, max(0.01, price + bias)), n
 
-    def table(self) -> list[dict]:
+    def table(self, min_edge: float = 0.03) -> list[dict]:
         out = []
         for (cat, b), (n, sp, y) in sorted(self.cells.items()):
-            out.append({"category": cat, "band": f"{self.BANDS[b]:.2f}-{self.BANDS[b + 1]:.2f}", "n": n,
+            avg = sp / n if n else 0.5
+            gap = abs(y - sp) / (n + 60)  # same shrunk bias the scanner uses
+            out.append({"edge": n >= self.min_samples and gap - fee_each(min(max(avg, 0.01), 0.99)) >= min_edge,
+                        "gap": round(gap, 4),"category": cat, "band": f"{self.BANDS[b]:.2f}-{self.BANDS[b + 1]:.2f}", "n": n,
                         "avg_price": round(sp / n, 3) if n else None, "hit_rate": round(y / n, 3) if n else None,
                         "ready": n >= self.min_samples})
         return out

@@ -22,7 +22,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..exchanges import ExchangePrices
-from .api import KalshiAPI, market_view
+from .api import KalshiAPI, market_view, num
 from .models import MarketCalibration, Platt, brier, crypto_fair, fee, fee_each, kelly_stake, underlying_of
 from .scanner import MAX_DISAGREE, MIN_EDGE, scan
 
@@ -42,10 +42,12 @@ def _day(t: float) -> str:
 class KalshiBot:
     def __init__(self, root: Path | None = None, api: KalshiAPI | None = None, prices: ExchangePrices | None = None,
                  bankroll: float = 1000.0, tick_seconds: float = 15.0, scan_minutes: float = 10.0,
-                 min_edge: float = MIN_EDGE, clock=_now):
+                 min_edge: float = MIN_EDGE, clock=_now, history_api: KalshiAPI | None = None):
         self.root = root or DIR
         self.root.mkdir(parents=True, exist_ok=True)
         self.api = api or KalshiAPI()
+        # History study gets its own slower client so it never crowds out the live scan.
+        self.history_api = history_api or (KalshiAPI(min_interval=0.25) if api is None else self.api)
         self.prices = prices or ExchangePrices()
         self.tick_seconds, self.scan_minutes, self.min_edge = tick_seconds, scan_minutes, min_edge
         self.clock = clock
@@ -57,6 +59,8 @@ class KalshiBot:
         self.windows: list[dict] = self._load("windows.json", [])
         self.pending: list[dict] = self._load("pending.json", [])     # snapshots waiting for a result
         self.learn = self._load("learn.json", {"pairs": {"15m": [], "crypto": []}, "calib": []})
+        self.learn.setdefault("studied", [])        # settled markets already learned from (history study)
+        self.learn.setdefault("study", {})          # last study: when, how many, categories
         self.platt = {k: Platt().fit([tuple(x) for x in v]) for k, v in self.learn["pairs"].items()}
         self.calib = MarketCalibration()
         for cat, price, yes in self.learn["calib"]:
@@ -71,6 +75,8 @@ class KalshiBot:
         self._fee_mult: dict[str, float] = {}
         self._stop = threading.Event()
         self._scanning = False
+        self._studying = False
+        self.study_progress: dict = {}
         self.background_scan = False  # start() turns it on; tests scan inline
         self.thread = threading.Thread(target=self._loop, daemon=True, name="kalshi")
 
@@ -92,6 +98,7 @@ class KalshiBot:
         self._save("pending.json", self.pending[-20000:])
         self.learn["pairs"] = {k: v[-5000:] for k, v in self.learn["pairs"].items()}
         self.learn["calib"] = self.learn["calib"][-60000:]
+        self.learn["studied"] = self.learn["studied"][-60000:]
         self._save("learn.json", self.learn)
 
     def _tick_log(self, row: dict) -> None:
@@ -117,6 +124,10 @@ class KalshiBot:
     def _loop(self) -> None:
         self._prune_ticks()
         while not self._stop.is_set():
+            if self.background_scan and not self._studying and \
+                    self.clock() - (self.learn["study"].get("time") or 0) > 24 * 3600:
+                self._studying = True
+                threading.Thread(target=self._study_safe, daemon=True, name="kalshi-study").start()
             self.step()
             self._stop.wait(self.tick_seconds)
 
@@ -301,8 +312,92 @@ class KalshiBot:
                     break
             self.scan_stats["placed"] = placed
 
+    # -- studying settled markets (learns every category without waiting weeks) -----------------------
+    def _study_safe(self) -> None:
+        try:
+            self.study_history(self.clock())
+        except Exception as e:
+            log.warning("kalshi history study failed: %s", e)
+            self.study_progress["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            self._studying = False
+
+    def study_history(self, now: float, days: int = 21, max_markets: int = 3000, hours_before: float = 3.0) -> dict:
+        """Learn from markets that already settled: what each one cost about 3 hours before it closed,
+        and whether it resolved YES. That is exactly the situation the scanner bets in, so after one
+        study every category Kalshi lists (sports, politics, weather, economics, ...) has a measured
+        track record instead of waiting weeks for live snapshots. Markets are sampled evenly across
+        categories so one busy category can't crowd out the rest."""
+        api = self.history_api
+        studied = set(self.learn["studied"])
+        self.study_progress = {"stage": "listing settled markets", "done": 0, "learned": 0, "started": now}
+        by_cat: dict[str, list] = {}
+        cursor = None
+        for _ in range(60):
+            d = api.get("/events", limit=200, status="settled", with_nested_markets="true",
+                        min_close_ts=int(now - days * 86400), cursor=cursor)
+            for ev in d.get("events") or []:
+                et = ev.get("event_ticker") or ""
+                if et.startswith("KXMVE"):
+                    continue
+                series = ev.get("series_ticker") or et.split("-")[0]
+                cat = ev.get("category") or "Other"
+                for mk in ev.get("markets") or []:
+                    v = market_view(mk)
+                    if v["ticker"] in studied or v["result"] not in ("yes", "no") or not v["close"]:
+                        continue
+                    if (v["volume"] or 0) < 100 or v["close"] > now:
+                        continue
+                    by_cat.setdefault(cat, []).append((cat, series, v["ticker"], v["close"], v["result"] == "yes"))
+            cursor = d.get("cursor")
+            if not cursor:
+                break
+        # round-robin across categories, busiest markets are already well represented
+        order, queues = [], [list(reversed(q)) for q in by_cat.values()]
+        while queues and len(order) < max_markets:
+            queues = [q for q in queues if q]
+            for q in queues:
+                if q and len(order) < max_markets:
+                    order.append(q.pop())
+        self.study_progress.update(stage="reading price history", total=len(order), categories=len(by_cat))
+        learned = 0
+        for i, (cat, series, ticker, close, yes) in enumerate(order):
+            if self._stop.is_set():
+                break
+            self.study_progress["done"] = i + 1
+            try:
+                cs = api.candles(series, ticker, close - (hours_before + 2) * 3600, close - hours_before * 3600)
+            except Exception as e:
+                log.debug("candles %s: %s", ticker, e)
+                continue
+            mid = None
+            for c in reversed(cs):
+                bid = num((c.get("yes_bid") or {}).get("close_dollars"), 0.0)
+                ask = num((c.get("yes_ask") or {}).get("close_dollars"), 0.0)
+                if bid > 0 and ask > 0 and ask - bid <= 0.10:
+                    mid = (bid + ask) / 2
+                    break
+            with self.lock:
+                self.learn["studied"].append(ticker)
+                if mid is None or not 0.02 <= mid <= 0.98:
+                    continue
+                self.calib.add(cat, round(mid, 4), yes)
+                self.learn["calib"].append([cat, round(mid, 4), int(yes)])
+            learned += 1
+            self.study_progress["learned"] = learned
+            if (i + 1) % 200 == 0:
+                with self.lock:
+                    self._persist()
+        with self.lock:
+            prev = self.learn["study"]
+            self.learn["study"] = {"time": now, "new": learned, "markets": (prev.get("markets") or 0) + learned,
+                                   "categories": max(len(by_cat), prev.get("categories") or 0), "days": days}
+            self.study_progress.update(stage="done")
+            self._persist()
+        return self.learn["study"]
+
     def _snapshot(self, events: list[dict], now: float, spots: dict, vols: dict) -> None:
-        """Remember markets that close in 1-3 hours (price + our model, if any) to learn from their results."""
+        """Remember markets that close in 1-24 hours (price + our model, if any) to learn from their results."""
         seen = {s["ticker"] for s in self.pending}
         new = 0
         for ev in events:
@@ -311,7 +406,7 @@ class KalshiBot:
                 continue
             for mk in ev.get("markets") or []:
                 v = market_view(mk)
-                if v["ticker"] in seen or not v["close"] or not (3600 <= v["close"] - now <= 3 * 3600):
+                if v["ticker"] in seen or not v["close"] or not (3600 <= v["close"] - now <= 24 * 3600):
                     continue
                 if v["yes_bid"] <= 0 or v["yes_ask"] - v["yes_bid"] > 0.10 or (v["volume"] or 0) < 50:
                     continue
@@ -325,7 +420,7 @@ class KalshiBot:
                                      "family": "15m" if series.upper().endswith("15M") else ("crypto" if base else None),
                                      "mid": round(mid, 4), "p": round(pm, 4) if pm else None, "close": v["close"]})
                 new += 1
-                if new >= 400:
+                if new >= 1500:
                     return
 
     # -- settlement and learning -----------------------------------------------------------------------
@@ -469,5 +564,8 @@ class KalshiBot:
                 "learning": {"model": {k: v.state() for k, v in self.platt.items()},
                              "brier_15m": round(brier(pairs15), 4) if pairs15 else None,
                              "snapshots_waiting": len(self.pending), "markets_measured": len(self.learn["calib"]),
-                             "calibration_ready": [c for c in self.calib.table() if c["ready"]][:30]},
+                             "calibration_ready": [c for c in self.calib.table() if c["ready"]][:30],
+                             "mispriced": [c for c in self.calib.table() if c["ready"] and c["edge"]][:30],
+                             "categories": len({c["category"] for c in self.calib.table()}),
+                             "study": self.learn["study"], "studying": self._studying, "study_progress": self.study_progress},
             }
