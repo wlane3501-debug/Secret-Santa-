@@ -9,10 +9,22 @@ window.Kalshi = (() => {
   const left = (s) => s == null ? "—" : `${Math.floor(s / 60)}:${String(Math.max(0, s % 60)).padStart(2, "0")}`;
   const closes = (t) => { const s = t - Date.now() / 1000; return s < 3600 ? Math.max(0, Math.round(s / 60)) + " min" : s < 172800 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days"; };
   const KIND = { "no-bundle": "Locked-in set", crypto: "Crypto model", calibration: "Measured mispricing" };
+  function studyText(L) {
+    const p = L.study_progress || {};
+    if (L.studying) return p.total ? `reading price history ${p.done || 0} / ${p.total} (${p.learned || 0} learned)` : "listing settled markets…";
+    const s = L.study || {};
+    if (!s.time) return "starts a minute after the bot starts";
+    return `${s.markets} settled markets from the last ${s.days} days across ${s.categories} categories (refreshes daily)`;
+  }
 
   async function poll() {
     clearTimeout(timer);
-    try { st = await api("/api/kalshi"); render(); } catch (e) { console.error("kalshi:", e); }
+    try { st = await api("/api/kalshi"); render(); } catch (e) {
+      console.error("kalshi:", e);
+      const box = $("ks-body");
+      if (box && !box.querySelector(".ks-head")) fill(box, el("div", { class: "card" }, el("h2", {}, "Kalshi bot"),
+        el("p", { class: "muted" }, "This tab hit a problem showing the bot (the bot itself keeps running): " + (e && e.message || e))));
+    }
     timer = setTimeout(() => { if (!$("tab-kalshi").hidden && document.visibilityState === "visible") poll(); }, 5000);
   }
 
