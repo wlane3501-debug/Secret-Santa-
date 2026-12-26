@@ -70,6 +70,8 @@ class KalshiBot:
         self.error: str | None = None
         self._fee_mult: dict[str, float] = {}
         self._stop = threading.Event()
+        self._scanning = False
+        self.background_scan = False  # start() turns it on; tests scan inline
         self.thread = threading.Thread(target=self._loop, daemon=True, name="kalshi")
 
     # -- storage -------------------------------------------------------------------------------
@@ -105,6 +107,7 @@ class KalshiBot:
 
     # -- lifecycle --------------------------------------------------------------------------------
     def start(self) -> "KalshiBot":
+        self.background_scan = True
         self.thread.start()
         return self
 
@@ -124,9 +127,12 @@ class KalshiBot:
             if now - self.last_settle > 120:
                 self.last_settle = now
                 self.settle(now)
-            if now - self.last_scan > self.scan_minutes * 60:
+            if now - self.last_scan > self.scan_minutes * 60 and not self._scanning:
                 self.last_scan = now
-                self.run_scan(now)
+                if self.background_scan:  # a full scan reads ~150k markets: don't pause the 15-min recorder
+                    threading.Thread(target=self._scan_safe, args=(now,), daemon=True, name="kalshi-scan").start()
+                else:
+                    self.run_scan(now)
             self.error = None
             self.status = "running (paper)"
         except Exception as e:  # network blips: keep going
@@ -258,6 +264,16 @@ class KalshiBot:
         return best
 
     # -- scanning all of Kalshi ------------------------------------------------------------------------
+    def _scan_safe(self, now: float) -> None:
+        self._scanning = True
+        try:
+            self.run_scan(now)
+        except Exception as e:
+            log.warning("kalshi scan failed: %s", e)
+            self.error = f"scan: {type(e).__name__}: {e}"
+        finally:
+            self._scanning = False
+
     def run_scan(self, now: float) -> None:
         events = self.api.events(status="open")
         bases = {b for b in ("BTC", "ETH", "SOL", "XRP", "DOGE")
@@ -268,7 +284,8 @@ class KalshiBot:
             if q["n"] >= 2:
                 spots[b], vols[b] = q["median"], self.prices.minute_vol(b)
         opps, stats = scan(events, now, spots, vols, self.platt, self.calib, self._fee_mult, self.min_edge)
-        self._snapshot(events, now, spots, vols)
+        with self.lock:
+            self._snapshot(events, now, spots, vols)
         placed = 0
         with self.lock:
             self.opps, self.scan_stats = opps[:60], {**stats, "time": now, "opportunities": len(opps),
