@@ -192,3 +192,14 @@ def test_housing_analyst_uses_claude_haiku(tmp_path):
             return NS(stop_reason="max_tokens", content=[], usage=NS(input_tokens=1, output_tokens=1))
     out2 = analyze(_house(), path=tmp_path / "b.json", client=NS(messages=Bad()))
     assert out2["source"] == "rules" and "failed" in out2["note"]
+
+
+def test_max_positions_scales_position_size():
+    from ai_trader.__main__ import CRYPTO_DEFAULT, set_max_positions
+    from ai_trader.config import crypto_config, stock_config
+    s, c = stock_config(), crypto_config()
+    set_max_positions(s, 15); set_max_positions(c, 15)
+    assert s.risk.max_open_positions == c.risk.max_open_positions == 15
+    assert abs(s.risk.max_position_pct - 0.10) < 1e-9 and s.risk.max_gross_exposure == 1.0
+    assert c.risk.max_position_pct <= 0.10 and c.risk.max_gross_exposure == 0.30
+    assert len(CRYPTO_DEFAULT) >= 15

@@ -27,7 +27,8 @@ from .data import load_csv, synthetic_market
 
 
 # Liquid pairs Alpaca trades around the clock. Any pair Alpaca doesn't offer is simply skipped.
-CRYPTO_DEFAULT = ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "LTC/USD", "LINK/USD", "AVAX/USD"]
+CRYPTO_DEFAULT = ["BTC/USD", "ETH/USD", "SOL/USD", "XRP/USD", "DOGE/USD", "LTC/USD", "LINK/USD", "AVAX/USD",
+                  "DOT/USD", "UNI/USD", "AAVE/USD", "BCH/USD", "SHIB/USD", "PEPE/USD", "CRV/USD", "GRT/USD"]
 
 
 def _data(args) -> dict:
@@ -52,7 +53,7 @@ def _cfg(args) -> TraderConfig:
         cfg.llm.enabled = True
         cfg.llm.budget_usd = args.llm_budget
     if getattr(args, "max_positions", None):
-        cfg.risk.max_open_positions = args.max_positions
+        set_max_positions(cfg, args.max_positions)
     if getattr(args, "start_trading", None) and cfg.crypto:
         raise SystemExit("--start-trading is for stocks; the crypto desk trades around the clock")
     if getattr(args, "start_trading", None):
@@ -62,6 +63,14 @@ def _cfg(args) -> TraderConfig:
             raise SystemExit("--start-trading must be a 5-minute mark after 9:35, e.g. 10:30")
         cfg.strategy.no_entry_first_bars = minutes // 5 - 1  # decide on the close of the bar ending then
     return cfg
+
+
+def set_max_positions(cfg, n: int) -> None:
+    """Hold up to n positions at once. The total exposure cap stays the same, so with more
+    positions each one is smaller (e.g. stocks: 15 positions -> at most 10% of equity each)."""
+    n = max(1, min(int(n), 25))
+    cfg.risk.max_open_positions = n
+    cfg.risk.max_position_pct = min(cfg.risk.max_position_pct, max(1.5 * cfg.risk.max_gross_exposure / n, 0.02))
 
 
 def _peer(args, cfg) -> tuple[int, list[str] | None]:
@@ -78,9 +87,11 @@ def _peer(args, cfg) -> tuple[int, list[str] | None]:
         wl = Path(args.symbols_file).with_name("watchlist.txt") if args.symbols_file else Path.cwd() / "watchlist.txt"
         if wl.exists():
             cmd += ["--symbols-file", str(wl)]
-        cmd += ["--max-positions", "2"]
     else:
         cmd.append("--crypto")
+    n = getattr(args, "max_positions", None) or (2 if cfg.crypto else None)  # both desks share the limit
+    if n:
+        cmd += ["--max-positions", str(n)]
     return port, cmd
 
 
@@ -150,7 +161,7 @@ def main(argv=None) -> None:
         p.add_argument("--crypto", action="store_true",
                        help="trade crypto pairs (BTC/USD, ...) around the clock instead of stocks")
         p.add_argument("--symbols-file", help="watchlist file: any number of symbols, one or more per line")
-        p.add_argument("--max-positions", type=int, help="how many stocks may be held at once (default 2)")
+        p.add_argument("--max-positions", type=int, help="how many positions may be held at once (default: stocks 2, crypto 3; 10-15 for a wider spread)")
         p.add_argument("--start-trading", metavar="HH:MM",
                        help="Eastern time of the first trade; before it the team only watches and learns (default 10:30)")
 
