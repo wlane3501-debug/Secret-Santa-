@@ -117,7 +117,7 @@ function setTab(name) {
   if (name === "kalshi") Kalshi.poll();
   if (name === "analysts") Analysts.poll();
   if (name === "consumer" || name === "housing") Desk.pollIntel();
-  if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
+  if (name === "home" && hqMode === "core") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
 }
 for (const b of document.querySelectorAll(".tabbar button[data-tab]")) b.addEventListener("click", () => setTab(b.dataset.tab));
@@ -376,7 +376,10 @@ function tape(st) {
 
 // ---------- render: home ----------
 function renderHome(st) {
-  if (hqMode === "3d") {
+  if (hqMode === "city") {
+    CITY3D.update(st);
+    cityExtras();
+  } else if (hqMode === "core") {
     HQ3D.update(st);
     const sym = st.team.scene && st.team.scene.symbol;
     if (sym && Date.now() - lastHoloFetch > 4000) {
@@ -815,28 +818,72 @@ $("view-btn").addEventListener("click", () => { if (window.Chart3D) { Chart3D.se
 addEventListener("chart3d-ready", () => { syncViewBtn(); lastCurveKey = ""; if (state) render(state); });
 if (window.Chart3D) syncViewBtn(); else $("view-btn").hidden = true;
 
-// ---------- Hero HQ: 3D when the device supports it, 2D otherwise ----------
-let hqMode = "2d", lastHoloFetch = 0;
-function mountHQ(prefer3d) {
-  const want = prefer3d && window.HQ3D && window.HQ3D.supported();
-  if (want && window.HQ3D.mount($("hq"), openHero)) hqMode = "3d";
-  else { HQ.mount($("hq"), openHero); hqMode = "2d"; }
-  $("hq-mode").textContent = hqMode === "3d" ? "Switch to 2D" : "Switch to 3D";
-  $("hq-mode").hidden = !(window.HQ3D && window.HQ3D.supported());
-  $("hq-reset").hidden = hqMode !== "3d";
-  $("hq").classList.toggle("is3d", hqMode === "3d");
+// ---------- Hero HQ: the city, the 3D core, or the flat 2D team ----------
+const HQ_MODES = { city: "City", core: "Core", "2d": "2D" };
+const HQ_HELP = {
+  city: "Every agent has a building. A green or red beam from a roof means that hero is calling buy or sell. A win fires a gold ring, a loss a red ripple. Drag to orbit, scroll or pinch to zoom, double tap to reset, and tap a building to open it.",
+  core: $("hq-legend").textContent,
+  "2d": "Each character is a hero on the team, and their messages pop up beside them. Tap a hero to meet them.",
+};
+let hqMode = "2d", lastHoloFetch = 0, lastExtras = 0;
+const hqWorks = (mode) => mode === "2d" || !!((mode === "city" ? window.CITY3D : window.HQ3D)?.supported());
+
+// Kalshi, the watchdog and the analyst desks change slowly: once a minute is plenty.
+function cityExtras() {
+  if (document.hidden || tab !== "home" || !token || Date.now() - lastExtras < 60000) return;
+  lastExtras = Date.now();
+  const send = async (key, path, pick = (r) => r) => {
+    try { window.CITY3D.setExtras({ [key]: pick(await api(path)) }); } catch { /* the city works without it */ }
+  };
+  send("kalshi", "/api/kalshi");
+  send("crowd", "/api/crowd");
+  send("advisors", "/api/intel", (r) => r.advisors);
+  send("peer", "/api/peer");
+}
+
+// A tap in the city: a hero's profile, or the screen behind that building.
+const CITY_TABS = { kalshi: "kalshi", "analyst-housing": "housing", "analyst-trend": "analysts", "analyst-market": "analysts",
+  "analyst-invest": "analysts", watchdog: "analysts", academy: "academy" };
+function cityPick(id) {
+  if (id === "desk-stocks" || id === "desk-crypto") return MarketSwitch.openDesk(id.slice(5));
+  if (CITY_TABS[id]) return setTab(CITY_TABS[id]);
+  const h = state && heroById(state, id);
+  if (h) openHero(h);
+}
+
+function mountMode(mode) {
+  if (!hqWorks(mode)) return false;
+  if (mode === "2d") { HQ.mount($("hq"), openHero); return true; }
+  try { return mode === "city" ? window.CITY3D.mount($("hq"), cityPick) : window.HQ3D.mount($("hq"), openHero); }
+  catch (e) { console.warn(`${mode} view failed to start`, e); $("hq").replaceChildren(); $("hq").classList.remove("city-sky"); return false; }
+}
+function mountHQ(saved) {
+  const want = saved in HQ_MODES ? saved : "city";  // nothing saved, or the old "3d"
+  const order = Object.keys(HQ_MODES);
+  hqMode = order.slice(order.indexOf(want)).find(mountMode);
+  const usable = order.filter(hqWorks);
+  const next = usable[(usable.indexOf(hqMode) + 1) % usable.length];
+  const btn = $("hq-mode");
+  btn.textContent = "View: " + HQ_MODES[hqMode];
+  btn.title = `Switch to the ${HQ_MODES[next]} view`;
+  btn.dataset.next = next;
+  btn.hidden = usable.length < 2;
+  $("hq-reset").hidden = hqMode === "2d";
+  $("hq").classList.toggle("is3d", hqMode === "core");
+  $("cmd").classList.toggle("city", hqMode === "city");  // the city sits between the header and the controls
+  $("hq-legend").textContent = HQ_HELP[hqMode];
   if (state && tab === "home") renderHome(state);
 }
 $("hq-mode").addEventListener("click", () => {
-  localStorage.setItem("hq-mode", hqMode === "3d" ? "2d" : "3d");
+  localStorage.setItem("hq-mode", $("hq-mode").dataset.next);
   location.reload(); // a clean swap of renderers
 });
-$("hq-reset").addEventListener("click", () => window.HQ3D && window.HQ3D.resetView());
+$("hq-reset").addEventListener("click", () => (hqMode === "city" ? window.CITY3D : window.HQ3D)?.resetView());
 
 // ---------- boot ----------
 window.addEventListener("resize", () => { lastCurveKey = ""; if (state && tab === "home") renderHome(state); });
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});
-mountHQ(localStorage.getItem("hq-mode") !== "2d");
+mountHQ(localStorage.getItem("hq-mode"));
 Desk.setupIndicators();
 if (!localStorage.getItem("ai-desk-welcomed")) $("welcome").hidden = false;
 $("welcome-ok").addEventListener("click", () => { localStorage.setItem("ai-desk-welcomed", "1"); $("welcome").hidden = true; });
@@ -992,8 +1039,9 @@ const MarketSwitch = (() => {
       b.title = mine ? `You're on the ${peer.market} desk` : peer.up ? `Go to the ${peer.other} desk` : `The ${peer.other} desk isn't running: click to start it`;
     }
   }
+  let dest = null;  // the tab to open on the other desk (default: the one we're on)
   function go() {
-    location.href = `${location.protocol}//${location.hostname}:${peer.port}/#token=${encodeURIComponent(token)}&tab=${tab}`;
+    location.href = `${location.protocol}//${location.hostname}:${peer.port}/#token=${encodeURIComponent(token)}&tab=${dest || tab}`;
   }
   async function clicked(m) {
     if (!peer || m === peer.market || waiting) return;
@@ -1014,8 +1062,14 @@ const MarketSwitch = (() => {
     } catch (e) { alert(e.message); }
     finally { waiting = false; b.textContent = m === "crypto" ? "Crypto" : "Stocks"; }
   }
-  for (const b of box.querySelectorAll("button")) b.addEventListener("click", () => clicked(b.dataset.m));
+  for (const b of box.querySelectorAll("button")) b.addEventListener("click", () => { dest = null; clicked(b.dataset.m); });
+  // open a market's desk screen: this desk's tab, or over on the other desk
+  function openDesk(m) {
+    if (!peer || !peer.port || m === peer.market) return setTab("desk");
+    dest = "desk";
+    clicked(m);
+  }
   check();
   setInterval(check, 15000);
-  return { check };
+  return { check, openDesk };
 })();

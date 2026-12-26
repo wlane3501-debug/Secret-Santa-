@@ -834,6 +834,7 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .cmd-stage .hq { flex: 1; height: auto; min-height: 620px; margin: 0; border-radius: 0; background: transparent; }
 .cmd-stage { align-self: stretch; }
 .cmd-stage .hq.is3d { background: transparent; }
+.cmd-stage .hq.city-sky { background: linear-gradient(#04060b, #0b1424 45%, #1b2a44 80%, #0b1424); }
 .cmd-head { position: absolute; z-index: 2; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; gap: 12px;
   padding: 16px 18px; pointer-events: none; color: #e8eefc; }
 .cmd-title { margin: 6px 0 2px; font: 800 30px/1 system-ui, sans-serif; letter-spacing: -.01em; text-transform: uppercase; }
@@ -864,6 +865,26 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .cmd-stage .hq-help { position: absolute; z-index: 2; left: 14px; bottom: 8px; right: 14px; color: #8fa2c6; }
 .cmd-stage .hq-help[open] { background: rgba(4,8,20,.92); border-radius: 8px; padding: 8px 10px; }
 .cmd-stage .hq-help summary { font-size: 11px; }
+
+.cmd.city .cmd-head, .cmd.city .cmd-foot, .cmd.city .cmd-stage .hq-help { position: static; }
+.cmd.city .cmd-foot { padding: 10px 14px 4px; }
+.cmd.city .cmd-stage .hq-help { margin: 0 14px 8px; }
+.cmd.city .cmd-stage .hq { min-height: 560px; }
+@media (max-width: 700px) { .cmd.city .cmd-stage .hq { min-height: 470px; } }
+/* desktop: the city takes what is left of the window, so its controls stay on screen */
+@media (min-width: 1024px) {
+  .cmd.city { grid-template-rows: auto 1fr auto; }
+  .cmd.city .cmd-stage, .cmd.city .cmd-timeline { align-self: start; }
+  .cmd.city .cmd-head { padding-bottom: 8px; }
+  .cmd.city .cmd-foot .hq-tools { flex-wrap: nowrap; }
+  .cmd.city .cmd-stage .hq { flex: none; min-height: 340px; height: clamp(340px, calc(100vh - 336px), 860px); }
+}
+@media (max-width: 600px) {
+  .cmd.city .cmd-head { padding: 10px 10px 6px; gap: 8px; }
+  .cmd.city .cchip { padding: 3px 8px; }
+  .cmd.city .cchip-v { font-size: 15px; margin-top: 0; }
+  .cmd.city .cchip-s { display: none; }
+}
 
 .vx-overlay { z-index: 1; }
 .vx-card { position: absolute; left: 0; top: 0; max-width: 260px; padding: 8px 11px; border-radius: 6px;
