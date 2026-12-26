@@ -322,7 +322,7 @@ class KalshiBot:
         finally:
             self._studying = False
 
-    def study_history(self, now: float, days: int = 21, max_markets: int = 3000, hours_before: float = 3.0) -> dict:
+    def study_history(self, now: float, days: int = 30, max_markets: int = 6000, hours_before: float = 3.0) -> dict:
         """Learn from markets that already settled: what each one cost about 3 hours before it closed,
         and whether it resolved YES. That is exactly the situation the scanner bets in, so after one
         study every category Kalshi lists (sports, politics, weather, economics, ...) has a measured
