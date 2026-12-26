@@ -114,12 +114,15 @@ class DeskRunner:
 
         self.peer = Peer("crypto" if self.cfg.crypto else "stocks", None, None)  # set by the CLI
         self.academy = Academy()
+        self.kalshi = None  # the Kalshi paper bot, when the CLI turns it on (--kalshi)
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
         threading.Thread(target=self._forward_worker, daemon=True, name="forward").start()
 
     # -- lifecycle --------------------------------------------------------
     def start(self) -> "DeskRunner":
         self.thread.start()
+        if self.kalshi is not None:
+            self.kalshi.start()
         self.refresh_intel()
         return self
 
@@ -271,6 +274,15 @@ class DeskRunner:
         self._perf_cache = (_time.time(), out)
         self._closes = (closes, now)
         return out
+
+    def _weather(self) -> dict | None:
+        w = getattr(self.session, "weather", None) if self.session else None
+        if w is None:
+            return None
+        try:
+            return clean(w.for_day(pd.Timestamp.now(tz="America/New_York").tz_localize(None).normalize()))
+        except Exception:
+            return None
 
     def desk_result(self) -> dict:
         """This desk's own money, separate from the other desk that shares the paper account:
@@ -531,6 +543,8 @@ class DeskRunner:
                     "max_drawdown": d.cfg.risk.max_drawdown, "entry_threshold": d.cfg.strategy.entry_threshold,
                     "min_agreement": d.cfg.strategy.min_agreement,
                     "phase": self._phase(),
+                    "weather": self._weather(),
+                    "weather_mode": d.cfg.weather, "price_check_pct": d.cfg.price_check_pct if d.cfg.crypto else None,
                 },
                 "equity": _num(equity), "start_equity": _num(start),
                 "day_pnl": _num(equity - risk.day_start_equity),

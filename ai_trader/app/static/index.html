@@ -20,6 +20,7 @@
   <script src="/static/chart3d.js" type="module"></script>
   <script src="/static/desk.js" defer></script>
   <script src="/static/academy.js" defer></script>
+  <script src="/static/kalshi.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -172,6 +173,10 @@
         </ul></div>
     </section>
 
+    <section id="tab-kalshi" class="tab" hidden aria-labelledby="nav-kalshi">
+      <div id="ks-body"><div class="card"><p class="muted">Loading the Kalshi bot…</p></div></div>
+    </section>
+
     <section id="tab-academy" class="tab" hidden aria-labelledby="nav-academy">
       <h1>Academy</h1>
       <p class="lead muted">AI students test every day-trading method on months of real prices and invent new ones. They learn on older months; the Master Scorer grades them on newer months they've never seen, then tells you what's worth using.</p>
@@ -247,9 +252,10 @@
     <span class="nav-group">Trading</span>
     <button id="nav-home" data-tab="home" aria-current="page"><span class="ico" aria-hidden="true">◉</span>Home</button>
     <button id="nav-desk" data-tab="desk"><span class="ico" aria-hidden="true">▥</span>Desk<span class="badge" id="pos-badge" hidden></span></button>
+    <button id="nav-kalshi" data-tab="kalshi"><span class="ico" aria-hidden="true">◎</span>Kalshi</button>
     <button id="nav-activity" data-tab="activity"><span class="ico" aria-hidden="true">≡</span>Activity</button>
     <span class="nav-group">Research</span>
-    <button id="nav-academy" data-tab="academy"><span class="ico" aria-hidden="true">🎓</span>Academy</button>
+    <button id="nav-academy" data-tab="academy" class="secondary"><span class="ico" aria-hidden="true">🎓</span>Academy</button>
     <button id="nav-lab" data-tab="lab" class="secondary"><span class="ico" aria-hidden="true">⚗</span>Tests</button>
     <button id="nav-backtest" data-tab="backtest" class="secondary"><span class="ico" aria-hidden="true">↻</span>Practice run</button>
     <span class="nav-group">The world</span>
@@ -264,6 +270,7 @@
     <form method="dialog">
       <div class="perf-top"><h2 id="more-title">More</h2><button class="icon-btn" value="close" aria-label="Close">✕</button></div>
       <div class="more-list">
+        <button type="button" data-go="academy"><span class="ico" aria-hidden="true">🎓</span><span><b>Academy</b><span class="muted small">AI students test and invent trading methods</span></span></button>
         <button type="button" data-go="lab"><span class="ico" aria-hidden="true">⚗</span><span><b>Tests</b><span class="muted small">90-day contests and the overnight tests on real prices</span></span></button>
         <button type="button" data-go="backtest"><span class="ico" aria-hidden="true">↻</span><span><b>Practice run</b><span class="muted small">Watch the desk trade a made-up market</span></span></button>
         <button type="button" data-go="consumer"><span class="ico" aria-hidden="true">🛒</span><span><b>Spending</b><span class="muted small">What people are buying, and which stocks it touches</span></span></button>

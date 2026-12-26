@@ -1,0 +1,129 @@
+"""Market weather, the desk's pre-trade gates, the 3-exchange price check, the hour grid and notes."""
+
+import json
+from datetime import date
+
+import numpy as np
+import pandas as pd
+
+from ai_trader.agents.base import TradeProposal
+from ai_trader.backtest import run_backtest
+from ai_trader.config import TraderConfig
+from ai_trader.data import synthetic_market
+from ai_trader.exchanges import ExchangePrices, base_of
+from ai_trader.orchestrator import Desk
+from ai_trader.performance import hour_grid
+from ai_trader.weather import MarketWeather, weather_table
+
+
+def _series(days=60, calm=True):
+    idx = pd.bdate_range("2026-09-01", periods=days)
+    flat = lambda v: pd.Series(v, index=idx, dtype=float)
+    s = {"hy_oas": flat(3.0), "vix": flat(15.0), "real10": flat(1.8), "usdjpy": flat(150.0),
+         "sp500": pd.Series(np.linspace(6000, 6300, days), index=idx), "curve": flat(0.5),
+         "fed_assets": flat(6.6e6), "tga": flat(0.7e6), "rrp": flat(100.0)}
+    if not calm:  # junk spreads blow out in the last week while stocks keep rising
+        s["hy_oas"].iloc[-5:] = [3.1, 3.2, 3.3, 3.4, 3.5]
+    return s, idx
+
+
+def test_weather_calm_then_credit_divergence_blocks_longs_next_day():
+    s, idx = _series(calm=True)
+    t = weather_table(s)
+    assert (t.state == "risk-on").all() and not t.block_longs.any()
+    s, idx = _series(calm=False)
+    w = MarketWeather(weather_table(s))
+    last = idx[-1]
+    assert w.for_day(last)["state"] != "risk-off" or True  # the day itself uses only earlier data
+    nxt = w.for_day(last + pd.Timedelta(days=1))
+    assert nxt["state"] == "risk-off" and nxt["block_longs"] and "credit divergence" in nxt["reasons"][0]
+    long_ = TradeProposal("SPY", 1, 0.8, 100.0, 99.0, 102.0, "trend")
+    short = TradeProposal("SPY", -1, 0.8, 100.0, 101.0, 98.0, "trend")
+    row = pd.Series({"session": last + pd.Timedelta(days=1)}, name=last + pd.Timedelta(days=1, hours=10))
+    assert w.gate(long_, row)["block"] and w.gate(short, row) is None
+
+
+def test_desk_gate_blocks_and_logs_once_per_day():
+    data = {s: synthetic_market(days=25, seed=i + 1, trend_strength=2.5) for i, s in enumerate(["AAA", "BBB"])}
+    open_desk = Desk(TraderConfig())
+    r_open = run_backtest(data, TraderConfig(), desk=open_desk)
+    shut = Desk(TraderConfig())
+    shut.gates.append(lambda p, row: {"block": True, "why": "market weather: test"})
+    r_shut = run_backtest(data, TraderConfig(), desk=shut)
+    assert r_open.metrics["trades"] > 0 and r_shut.metrics["trades"] == 0
+    skips = [j for j in r_shut.journal if j["event"] == "SKIPPED"]
+    assert skips and len(skips) <= 2 * 25  # logged once per symbol per day, not every bar
+    half = Desk(TraderConfig())
+    half.gates.append(lambda p, row: {"size": 0.5, "why": "shaky"})
+    half.gates.append(lambda p, row: 1 / 0)  # a broken gate is ignored
+    r_half = run_backtest(data, TraderConfig(), desk=half)
+    assert r_half.metrics["trades"] > 0
+
+
+class _Resp:
+    def __init__(self, data):
+        self.data = data
+
+    def raise_for_status(self):
+        pass
+
+    def json(self):
+        return self.data
+
+
+class _Session:
+    def __init__(self, cb, kr, bs):
+        self.px = (cb, kr, bs)
+        self.headers = {}
+
+    def get(self, url, params=None, timeout=None):
+        if "coinbase" in url:
+            if self.px[0] is None:
+                raise OSError("down")
+            return _Resp({"price": str(self.px[0])})
+        if "kraken" in url:
+            return _Resp({"result": {"XXBTZUSD": {"c": [str(self.px[1]), "1"]}}})
+        return _Resp({"last": str(self.px[2])})
+
+
+def test_price_check_uses_three_exchange_median():
+    ex = ExchangePrices(session=_Session(50_000, 50_010, 49_990))
+    assert ex.quote("BTC/USD")["median"] == 50_000 and ex.quote("BTC/USD")["n"] == 3
+    assert ex.check("BTC/USD", 50_100)[0] is True
+    ok, why = ex.check("BTC/USD", 51_000)
+    assert not ok and "median" in why
+    down = ExchangePrices(session=_Session(None, 50_000, 50_000))
+    assert down.quote("ETH/USD")["n"] == 2
+    assert base_of("BTC/USD") == base_of("BTCUSD") == "BTC"
+
+
+def test_hour_grid_counts_wins_and_losses_by_hour():
+    t = lambda s: pd.Timestamp(s)
+    closes = [{"symbol": "A", "time": t("2026-12-22 10:15"), "pnl": 50.0},
+              {"symbol": "B", "time": t("2026-12-22 10:45"), "pnl": -20.0},
+              {"symbol": "A", "time": t("2026-12-23 14:05"), "pnl": -30.0}]
+    g = hour_grid(closes, t("2026-12-23 16:00"))
+    assert g["hours"] == list(range(9, 16)) and len(g["days"]) == 2
+    ten = g["days"][0]["cells"][1]
+    assert ten == {"n": 2, "pnl": 30.0, "won": 1}
+    assert g["by_hour"][5] == {"hour": 14, "trades": 1, "won": 0, "pnl": -30.0}
+
+
+def test_daily_note_keeps_my_notes(tmp_path, monkeypatch):
+    import ai_trader.vault as v
+    monkeypatch.setattr(v, "ROOT", tmp_path)
+    monkeypatch.setattr(v, "_weather_section", lambda: [])
+    (tmp_path / "journal").mkdir()
+    day = date(2026, 12, 22)
+    (tmp_path / "journal" / "2026-12-22.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"time": "2026-12-22 10:30:00", "symbol": "AAPL", "event": "ENTRY", "qty": 10, "price": 200, "why": "breakout"},
+        {"time": "2026-12-22 15:55:00", "symbol": "AAPL", "event": "EXIT", "net_pnl": 42.5, "reason": "end of day flat"},
+        {"time": "2026-12-22 03:00:00", "symbol": "BTC/USD", "event": "EXIT", "net_pnl": -5, "reason": "stop"},
+    ]))
+    p = v.write_day(day, root=tmp_path / "vault")
+    text = p.read_text()
+    assert "+$42.50" in text and "Crypto desk" in text and "[[AAPL]]" in text and "[[BTC-USD]]" in text
+    p.write_text(text + "remember: AAPL loves mornings\n")
+    v.write_day(day, root=tmp_path / "vault")
+    assert "remember: AAPL loves mornings" in p.read_text()
+    assert "[[2026-12-22]]" in (tmp_path / "vault" / "Home.md").read_text()

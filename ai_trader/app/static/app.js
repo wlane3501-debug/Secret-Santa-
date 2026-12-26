@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ai-desk-token";
 let token = localStorage.getItem(TOKEN_KEY);
 let state = null;
-const TABS = ["home", "desk", "lab", "academy", "consumer", "housing", "agents", "activity", "backtest"];
+const TABS = ["home", "desk", "kalshi", "lab", "academy", "consumer", "housing", "agents", "activity", "backtest"];
 let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "home";
 let pollTimer = null;
 let chartBusy = false; // finger on the chart: don't redraw under it
@@ -114,6 +114,7 @@ function setTab(name) {
   if (name === "backtest") pollBacktest();
   if (name === "lab") Desk.pollLab();
   if (name === "academy") Academy.poll();
+  if (name === "kalshi") Kalshi.poll();
   if (name === "consumer" || name === "housing") Desk.pollIntel();
   if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
@@ -294,6 +295,7 @@ function renderCommand(st) {
     rule(held >= s_.max_positions ? "wait" : "ok", "Room for a new trade", `${held} of ${s_.max_positions} positions in use`),
     rule(trading ? "ok" : "wait", "Trading window", ph ? ph.text : "—"),
     rule(s_.killed ? "block" : "ok", "Kill switch", s_.killed ? s_.kill_reason : `everything stops at −${((s_.max_drawdown || 0.1) * 100).toFixed(0)}% from the best`),
+    weatherRule(rule, s_),
     rule(s_.paused ? "wait" : "ok", "You're in control", s_.paused ? "new trades paused by you" : "Controls below can pause or close everything"));
 
   spark($("hero-spark"), st.equity_curve.slice(-120).map((p) => p[1]));
@@ -913,6 +915,7 @@ function renderPerf() {
     perfSection("Top earners", "earners", d),
     perfSection("Top losers", "losers", d),
     perfReview(d.review),
+    hourGrid(d.hours),
     el("section", { class: "perf-section" },
       el("h3", {}, "Charts"),
       el("div", { class: "perf-chart-head" }, el("b", {}, "Profit by stock"), tabs),
@@ -925,6 +928,37 @@ function renderPerf() {
   const pts = d.curve.length ? [[d.curve[0][0], 0], ...d.curve] : [];
   if (pts.length) lineChart(curveBox, pts, { baseline: 0, label: "Running profit", fmt: (v) => (v > 0 ? "+" : v < 0 ? MINUS : "") + compactMoney(Math.abs(v)) });
   else fill(curveBox, el("p", { class: "muted small perf-empty" }, "No closed trades in the last 30 days yet."));
+}
+
+// Market weather (stocks) or the 3-exchange price check (crypto), as a risk-guard line.
+function weatherRule(rule, s_) {
+  if (s_.price_check_pct) return rule("ok", "Price check", `skips a trade if Alpaca's price is ${s_.price_check_pct}%+ off the Coinbase/Kraken/Bitstamp median`);
+  const w = s_.weather;
+  if (!w || w.state === "unknown") return rule("wait", "Market weather", "loading bond, credit and volatility data…");
+  const on = s_.weather_mode && s_.weather_mode !== "off";
+  const name = { "risk-on": "calm", neutral: "shaky", "risk-off": "stormy" }[w.state] || w.state;
+  const why = w.reasons && w.reasons.length ? w.reasons.join("; ") : "nothing flashing in bonds, credit, volatility or the yen";
+  const act = !on ? " (shown only; not used to block trades yet)" : w.block_longs ? ": no new buys today" : w.size_mult < 1 ? ": trading half size" : "";
+  return rule(w.block_longs && on ? "block" : w.state === "risk-on" ? "ok" : "wait", "Market weather: " + name, why + act);
+}
+
+// Green/red squares: which hours of the day make or lose money (closed trades, by exit time).
+function hourGrid(h) {
+  if (!h || !h.days || !h.days.length) return null;
+  const lab = (x) => state && state.crypto ? String(x).padStart(2, "0") : (x > 12 ? x - 12 : x) + (x >= 12 ? "p" : "a");
+  const cell = (c) => el("i", { class: "hg-c " + (c.n ? (c.pnl > 0 ? "up" : c.pnl < 0 ? "down" : "flat") : "none"),
+    style: c.n ? `opacity:${Math.min(1, 0.45 + Math.abs(c.pnl) / 400)}` : null,
+    title: c.n ? `${c.n} trade${c.n > 1 ? "s" : ""}, ${c.won} won, ${signedMoney(c.pnl)}` : "no trades" });
+  const cols = `grid-template-columns: 54px repeat(${h.hours.length}, 1fr)`;
+  return el("section", { class: "perf-section" },
+    el("h3", {}, "Wins and losses by hour"),
+    el("p", { class: "muted small" }, "Each square is one hour of one day: green made money, red lost it. The bottom row adds up the last 30 days."),
+    el("div", { class: "hg", style: cols },
+      el("span"), h.hours.map((x) => el("span", { class: "hg-h" }, lab(x))),
+      h.days.slice().reverse().flatMap((d) => [el("span", { class: "hg-d" }, shortDate(d.day)), ...d.cells.map(cell)]),
+      el("span", { class: "hg-d" }, el("b", {}, "30 days")),
+      h.by_hour.map((b) => el("span", { class: "hg-t " + tone(b.pnl), title: `${b.trades} trades, ${b.won} won` },
+        b.trades ? (b.pnl >= 0 ? "+" : MINUS) + compactMoney(Math.abs(b.pnl)) : "·"))));
 }
 
 async function openPerf() {

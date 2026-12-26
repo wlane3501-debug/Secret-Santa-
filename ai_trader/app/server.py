@@ -106,6 +106,14 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
     async def result(request: Request):
         return JSONResponse(runner.desk_result())
 
+    async def kalshi(request: Request):
+        bot = getattr(runner, "kalshi", None)
+        if bot is None:
+            why = ("The Kalshi bot runs with the Stocks desk: switch to Stocks at the top." if runner.cfg.crypto
+                   else "The Kalshi bot is off. Start the desk with --kalshi to turn it on.")
+            return JSONResponse({"enabled": False, "reason": why})
+        return JSONResponse(clean({"enabled": True, **bot.state()}))
+
     async def academy(request: Request):
         from ..academy import latest
         if request.method == "POST":
@@ -173,6 +181,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/peer", guard(peer), methods=["GET", "POST"]),
         Route("/api/result", guard(result)),
         Route("/api/academy", guard(academy), methods=["GET", "POST"]),
+        Route("/api/kalshi", guard(kalshi)),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),
         Route("/api/intel", guard(intel), methods=["GET", "POST"]),

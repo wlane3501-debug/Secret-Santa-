@@ -1,8 +1,8 @@
 // Service worker: caches the app shell so the app opens instantly and installs
 // as a home-screen app. API data is never cached (always live).
-const CACHE = "ai-desk-v15";
+const CACHE = "ai-desk-v16";
 const SHELL = ["/", "/static/app.css", "/static/app.js", "/manifest.webmanifest",
-  "/static/hq.js", "/static/hq3d.js", "/static/chart3d.js", "/static/academy.js", "/static/desk.js", "/static/theme.js", "/static/vendor/three.js",
+  "/static/hq.js", "/static/hq3d.js", "/static/chart3d.js", "/static/academy.js", "/static/kalshi.js", "/static/desk.js", "/static/theme.js", "/static/vendor/three.js",
   "/static/icons/icon-192.png", "/static/icons/icon-512.png", "/static/icons/apple-touch-icon.png"];
 
 self.addEventListener("install", (e) => {

@@ -143,6 +143,12 @@ class TraderConfig:
     # Crypto trades around the clock. The desk still works in "days": a UTC day (7 PM to 7 PM
     # Eastern in winter), 288 five-minute bars, flat at the end of each one.
     crypto: bool = False
+    # Market weather (weather.py): "off" just shows it; "block" skips new longs on risk-off days;
+    # "shrink" halves size on shaky days; "both" does both. Turned on only after it tests well.
+    weather: str = "off"
+    # Crypto: skip a new trade if Alpaca's price is more than this % from the Coinbase/Kraken/
+    # Bitstamp median (0 turns the check off).
+    price_check_pct: float = 1.0
 
 
 def stock_config() -> TraderConfig:

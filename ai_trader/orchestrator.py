@@ -73,6 +73,10 @@ class Desk:
         # Operator controls (e.g. from the phone app). They can only reduce risk.
         self.paused = False  # no new entries; open positions are still managed
         self.force_paper = False  # new entries go to the shadow book regardless of the monitor
+        # Extra checks before a new trade (market weather, price sanity): each returns None, or
+        # {"block": True, "why": ...} to skip the trade, or {"size": 0.5, "why": ...} to shrink it.
+        self.gates: list = []
+        self._last_block: dict = {}
 
     @property
     def trading_live(self) -> bool:
@@ -186,7 +190,24 @@ class Desk:
     def _consider(self, proposal, row: pd.Series) -> None:
         if self.paused:
             return
-        decision = self.risk.review(proposal, row, self.portfolio)
+        size = 1.0
+        for gate in self.gates:
+            try:
+                g = gate(proposal, row)
+            except Exception as e:  # a broken check must never stop the desk
+                log.warning("gate failed: %s", e)
+                continue
+            if not g:
+                continue
+            if g.get("block"):
+                key = g["why"].split(":")[0]
+                self.risk.rejections[key] = self.risk.rejections.get(key, 0) + 1
+                if self._last_block.get(proposal.symbol) != (row.session, key):
+                    self._last_block[proposal.symbol] = (row.session, key)
+                    self._log(row.name, proposal.symbol, "SKIPPED", why=g["why"])
+                return
+            size = min(size, float(g.get("size", 1.0)))
+        decision = self.risk.review(proposal, row, self.portfolio, size_multiplier=size)
         if not decision.approved:
             return
         order = decision.order

@@ -50,15 +50,32 @@ SETUPS: dict[str, dict] = {
     "calm_3pos_picky_1trade": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3, "risk.max_trades_per_day": 1},
     "calm_3pos_picky_2trade": {**CALM_EXITS, **PICKY, "risk.max_open_positions": 3, "risk.max_trades_per_day": 2},
     "picky_3pos_oldexits": {**PICKY, "risk.max_open_positions": 3},
+    # Market weather (bond/credit/volatility/yen read from FRED): skip longs on risk-off days,
+    # trade half size on shaky days, or both. On top of the current stock settings.
+    "weather_block": {"_weather": "block"},
+    "weather_shrink": {"_weather": "shrink"},
+    "weather_both": {"_weather": "both"},
 }
 
 
 def _one(args) -> dict:
-    name, changes, first, second = args
+    name, changes, first, second, weather = args
+    changes = dict(changes)
+    mode = changes.pop("_weather", None)
     out = {"setup": name}
     for half, part in (("h1", first), ("h2", second)):
         cfg = nightly.apply(nightly.market_config("stocks"), changes)
-        m = nightly.run_backtest(part, cfg).metrics
+        desk = None
+        if mode and weather is not None:
+            from .orchestrator import Desk
+            from .weather import MarketWeather
+            desk = Desk(cfg)
+            desk.gates.append(MarketWeather(weather, block=mode in ("block", "both"),
+                                            shrink=mode in ("shrink", "both")).gate)
+        r = nightly.run_backtest(part, cfg, desk=desk)
+        m = r.metrics
+        if mode:
+            out[half + "_skipped"] = sum(v for k, v in r.rejections.items() if k.startswith("market weather"))
         out[half] = {"trades": m["trades"], "win": m.get("win_rate_pct"), "pf": m.get("profit_factor"),
                      "ret": m["total_return_pct"], "dd": m["max_drawdown_pct"]}
     return out
@@ -68,7 +85,14 @@ def run(names: list[str] | None = None, data: dict | None = None, workers: int =
     if data is None:
         data = pd.read_pickle(nightly.LAB_DIR / "bars_stocks.pkl")
     first, second, a, mid, b = nightly.halves(data)
-    todo = [(n, SETUPS[n], first, second) for n in (names or SETUPS)]
+    names = list(names or SETUPS)
+    weather = None
+    if any("_weather" in SETUPS[n] for n in names):
+        from .weather import load_all, weather_table
+        weather = weather_table(load_all())
+        days = weather[weather.index >= pd.Timestamp(a)]
+        print("market weather over the test:", days.state.value_counts().to_dict())
+    todo = [(n, SETUPS[n], first, second, weather) for n in names]
     with ProcessPoolExecutor(max_workers=workers) as ex:
         rows = list(ex.map(_one, todo))
     print(f"first half {a} to {mid}, second half {mid} to {b}")

@@ -238,6 +238,11 @@ def run_lab(stocks: list[str] | None = None, crypto: list[str] | None = None, da
     report["minutes"] = round((time.time() - t0) / 60, 1)
     _write(report)
     (LAB_DIR / f"{started[:10]}.json").write_text(json.dumps(report, indent=1, default=str), encoding="utf-8")
+    try:  # the day's note for the Obsidian vault
+        from .vault import write_day
+        write_day()
+    except Exception as e:
+        log.warning("could not write the daily note: %s", e)
     return report
 
 

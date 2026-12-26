@@ -232,6 +232,48 @@ class LiveSession:
         # be reviewed after the desk is closed. Warm-start replays are not written.
         self.journal_dir = journal_dir or getattr(self, "_default_journal_dir", None) or Path.home() / ".ai_trader" / "journal"
         self._journal_saved = 0
+        # Extra pre-trade checks: market weather for stocks, a 3-exchange price check for crypto.
+        self.weather = None
+        self._weather_at = 0.0
+        self.prices = None
+        if self.cfg.crypto and self.cfg.price_check_pct > 0:
+            from .exchanges import ExchangePrices
+            self.prices = ExchangePrices()
+            self.desk.gates.append(self._price_gate)
+        elif not self.cfg.crypto:
+            self.desk.gates.append(self._weather_gate)
+
+    def refresh_weather(self, force: bool = False) -> None:
+        """Reload the market weather from FRED in the background (every 6 hours)."""
+        import threading
+        import time as _t
+        if self.cfg.crypto or (not force and _t.time() - self._weather_at < 6 * 3600):
+            return
+        self._weather_at = _t.time()
+
+        def work():
+            try:
+                from .weather import MarketWeather
+                mode = self.cfg.weather
+                self.weather = MarketWeather.load(block=mode in ("block", "both"), shrink=mode in ("shrink", "both"))
+            except Exception as e:
+                log.warning("market weather unavailable: %s", e)
+        threading.Thread(target=work, daemon=True, name="weather").start()
+
+    def _weather_gate(self, proposal, row):
+        if self.weather is None or self.cfg.weather == "off":
+            return None
+        return self.weather.gate(proposal, row)
+
+    def _price_gate(self, proposal, row):
+        """Only for decisions on fresh bars (not the warm-start replay of old history)."""
+        if self.prices is None:
+            return None
+        now = pd.Timestamp.now(tz=self.tz).tz_localize(None)
+        if now - row.name > pd.Timedelta(minutes=15):
+            return None
+        ok, why = self.prices.check(proposal.symbol, float(row.close), self.cfg.price_check_pct)
+        return None if ok else {"block": True, "why": why}
 
     def _save_journal(self, extra: list[dict] | None = None) -> None:
         rows = self.desk.journal[self._journal_saved:] + (extra or [])
@@ -329,6 +371,7 @@ class LiveSession:
 
     def step(self) -> bool:
         """Process any newly closed bars and reconcile. Returns True if anything happened."""
+        self.refresh_weather()
         self.market_open = self.broker.market_open()
         if not self.market_open:
             return False

@@ -1,0 +1,162 @@
+"""Kalshi bot: fee math, fair odds, scanning, paper betting, settlement and learning, offline."""
+
+import math
+
+from ai_trader.kalshi.bot import KalshiBot
+from ai_trader.kalshi.models import MarketCalibration, Platt, crypto_fair, fee, kelly_stake, prob_above
+from ai_trader.kalshi.scanner import scan
+
+NOW = 1_800_000_000.0
+
+
+def mk(ticker, event, yes_bid, yes_ask, close, status="active", strike_type="greater_or_equal", floor=None,
+       cap=None, result="", size=500.0, volume=1000.0, sub=""):
+    return {"ticker": ticker, "event_ticker": event, "title": "t", "yes_sub_title": sub, "status": status,
+            "result": result, "yes_bid_dollars": f"{yes_bid:.4f}", "yes_ask_dollars": f"{yes_ask:.4f}",
+            "no_bid_dollars": f"{1 - yes_ask:.4f}", "no_ask_dollars": f"{1 - yes_bid:.4f}",
+            "yes_ask_size_fp": str(size), "yes_bid_size_fp": str(size), "volume_fp": str(volume),
+            "strike_type": strike_type, "floor_strike": floor, "cap_strike": cap,
+            "close_time": __import__("datetime").datetime.fromtimestamp(close, __import__("datetime").timezone.utc)
+            .isoformat().replace("+00:00", "Z")}
+
+
+class FakePrices:
+    def __init__(self, px=50_000.0, sd=0.0008):
+        self.px, self.sd = px, sd
+
+    def quote(self, sym):
+        return {"median": self.px, "feeds": {"coinbase": self.px, "kraken": self.px}, "n": 2}
+
+    def minute_vol(self, sym, minutes=240):
+        return self.sd
+
+
+class FakeAPI:
+    def __init__(self):
+        self.calls = 0
+        self.m15 = []
+        self.evs = []
+        self.store = {}
+
+    def markets(self, **p):
+        if p.get("series_ticker") == "KXBTC15M":
+            return self.m15
+        if p.get("tickers"):
+            return [self.store[t] for t in p["tickers"].split(",") if t in self.store]
+        return []
+
+    def market(self, t):
+        return self.store.get(t, {})
+
+    def events(self, **p):
+        return self.evs
+
+
+def test_fee_matches_kalshi_schedule():
+    assert fee(0.50, 1) == 0.02          # 0.0175 rounds up to 2 cents
+    assert fee(0.50, 100) == 1.75
+    assert fee(0.10, 10) == 0.07         # 0.063 -> 7 cents
+    assert fee(0.50, 100, mult=0.5) == 0.88
+
+
+def test_fair_odds_behave():
+    assert abs(prob_above(100, 100, 0.001, 15) - 0.5) < 1e-9
+    assert prob_above(101, 100, 0.001, 15) > 0.9
+    above = {"strike_type": "greater", "floor": 50_000, "close": NOW + 3600}
+    below = {"strike_type": "less", "cap": 50_000, "close": NOW + 3600}
+    assert abs(crypto_fair(above, 50_500, 0.001, NOW) + crypto_fair(below, 50_500, 0.001, NOW) - 1) < 0.02
+    rng = {"strike_type": "between", "floor": 49_000, "cap": 51_000, "close": NOW + 3600}
+    assert 0 < crypto_fair(rng, 50_000, 0.001, NOW) < 1
+
+
+def test_kelly_never_bets_without_edge_and_is_capped():
+    assert kelly_stake(0.50, 0.52, 1000) == 0
+    assert kelly_stake(0.99, 0.10, 1000) == 20.0  # capped at 2% of the bankroll
+
+
+def test_platt_learns_an_overconfident_model():
+    import random
+    rnd = random.Random(1)
+    pairs = []
+    for _ in range(600):
+        true = rnd.uniform(0.2, 0.8)
+        said = min(0.99, max(0.01, 0.5 + 2 * (true - 0.5)))  # model exaggerates
+        pairs.append((said, int(rnd.random() < true)))
+    pl = Platt().fit(pairs)
+    assert pl.state()["active"] and pl.b < 0.8  # it learned to shrink the model's confidence
+    assert abs(pl(0.9) - 0.5) < abs(0.9 - 0.5)
+
+
+def test_scanner_finds_locked_in_no_bundle_and_ignores_fair_markets():
+    ev = {"event_ticker": "KXGAME-1", "series_ticker": "KXGAME", "category": "Sports", "mutually_exclusive": True,
+          "title": "Who wins?",
+          "markets": [mk("A", "KXGAME-1", 0.50, 0.52, NOW + 7200), mk("B", "KXGAME-1", 0.60, 0.62, NOW + 7200)]}
+    # NO on A costs 0.50, NO on B costs 0.40: 0.90 + fees for a guaranteed $1
+    opps, stats = scan([ev], NOW, {}, {}, {}, MarketCalibration())
+    assert opps and opps[0]["kind"] == "no-bundle" and opps[0]["edge"] > 0.02
+    fair = {**ev, "markets": [mk("A", "KXGAME-1", 0.44, 0.46, NOW + 7200), mk("B", "KXGAME-1", 0.54, 0.56, NOW + 7200)]}
+    assert scan([fair], NOW, {}, {}, {}, MarketCalibration())[0] == []
+
+
+def test_scanner_prices_crypto_markets_and_skips_wide_spreads():
+    ev = {"event_ticker": "KXBTCD-1", "series_ticker": "KXBTCD", "category": "Crypto", "mutually_exclusive": False,
+          "title": "BTC at 5pm?",
+          "markets": [mk("T1", "KXBTCD-1", 0.80, 0.82, NOW + 3600, strike_type="greater", floor=49_000),  # cheap: BTC is above
+                      mk("T2", "KXBTCD-1", 0.60, 0.80, NOW + 3600, strike_type="greater", floor=49_000),  # spread too wide
+                      mk("T3", "KXBTCD-1", 0.10, 0.12, NOW + 3600, strike_type="greater", floor=49_000)]}  # too far from model
+    opps, stats = scan([ev], NOW, {"BTC": 50_000}, {"BTC": 0.0008}, {}, MarketCalibration())
+    assert [o["ticker"] for o in opps] == ["T1"] and opps[0]["side"] == "yes" and stats["too_far"] == 1
+
+
+def test_bot_records_15_minute_window_bets_settles_and_learns(tmp_path):
+    api, clock = FakeAPI(), [NOW]
+    bot = KalshiBot(root=tmp_path, api=api, prices=FakePrices(px=50_300), clock=lambda: clock[0])
+    # BTC is above the target but the market is a bit too low on YES: the bot should buy YES.
+    api.m15 = [mk("W1", "KXBTC15M-1", 0.78, 0.79, NOW + 500, floor=50_000)]
+    bot.step()
+    assert bot.live15["status"] == "live" and bot.windows[0]["p_mid"] is None
+    bets = bot.book["bets"]
+    assert len(bets) == 1 and bets[0]["side"] == "yes" and bets[0]["cost"] <= 0.02 * 1000 + 1
+    cash_after_bet = bot.book["cash"]
+    clock[0] = NOW + 100  # mid-window: the model's call is recorded
+    bot.step()
+    assert bot.windows[0]["p_mid"] > 0.5 and len(bot.book["bets"]) == 1  # one bet per window
+    clock[0] = NOW + 700  # window closed and Kalshi settled it YES
+    api.m15 = []
+    api.store["W1"] = mk("W1", "KXBTC15M-1", 0.99, 1.0, NOW + 500, status="finalized", result="yes", floor=50_000)
+    bot.last_settle = 0
+    bot.step()
+    b = bot.book["bets"][0]
+    assert b["status"] == "won" and b["payout"] == b["count"] and bot.book["cash"] > cash_after_bet
+    assert bot.windows[0]["result"] == "yes" and bot.learn["pairs"]["15m"] == [[bot.windows[0]["p_mid"], 1]]
+    st = bot.state()
+    assert st["scorecard"]["settled"] == 1 and st["scorecard"]["proven"] is False
+    assert st["windows"][0]["called"] is True
+    # everything survives a restart
+    again = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: clock[0])
+    assert again.book["bets"][0]["status"] == "won" and again.windows[0]["result"] == "yes"
+
+
+def test_bot_respects_daily_loss_limit(tmp_path):
+    bot = KalshiBot(root=tmp_path, api=FakeAPI(), prices=FakePrices(), clock=lambda: NOW)
+    bot._roll_day(NOW)
+    bot.book["cash"] -= 60  # lost 6% today
+    ok, why = bot.can_bet(NOW)
+    assert not ok and "daily loss limit" in why
+
+
+def test_scan_places_bundle_and_settles_it(tmp_path):
+    api = FakeAPI()
+    bot = KalshiBot(root=tmp_path, api=api, prices=FakePrices(), clock=lambda: NOW)
+    api.evs = [{"event_ticker": "KXGAME-1", "series_ticker": "KXGAME", "category": "Sports", "mutually_exclusive": True,
+                "title": "Who wins?",
+                "markets": [mk("A", "KXGAME-1", 0.50, 0.52, NOW + 7200), mk("B", "KXGAME-1", 0.60, 0.62, NOW + 7200)]}]
+    bot.run_scan(NOW)
+    b = bot.book["bets"][0]
+    assert b["kind"] == "no-bundle" and len(b["legs"]) == 2
+    api.store["A"] = mk("A", "KXGAME-1", 1, 1, NOW + 7200, status="finalized", result="yes")
+    api.store["B"] = mk("B", "KXGAME-1", 0, 0.01, NOW + 7200, status="finalized", result="no")
+    bot.clock = lambda: NOW + 8000
+    bot.settle(NOW + 8000)
+    b = bot.book["bets"][0]
+    assert b["status"] == "won" and math.isclose(b["payout"], b["count"]) and b["pnl"] > 0

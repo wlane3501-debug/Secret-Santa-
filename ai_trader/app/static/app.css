@@ -938,3 +938,49 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 }
 /* light theme: the core stays a night scene; the panels follow the theme */
 :root:not([data-theme="dark"]) .cmd-stage { border-color: #c8d3e6; }
+
+/* ===== Kalshi tab ======================================================== */
+.ks-head { padding: 16px 18px; }
+.ks-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; margin: 6px 0 12px; }
+.ks-top .hero { font-size: 40px; }
+.ks-verdict { max-width: 340px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border);
+  background: color-mix(in srgb, #f2a600 10%, transparent); }
+.ks-verdict.ok { background: color-mix(in srgb, var(--good-text) 14%, transparent); }
+.ks-verdict b { display: block; font-size: 14px; } .ks-verdict span { font-size: 12.5px; color: var(--text-secondary); }
+.ks-stats { grid-template-columns: repeat(4, 1fr); }
+@media (max-width: 700px) { .ks-stats { grid-template-columns: 1fr 1fr; } }
+.ks-cols { display: grid; gap: 14px; margin-top: 14px; }
+@media (min-width: 1024px) { .ks-cols { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); align-items: start; } }
+.ks-cols .card { margin-bottom: 14px; }
+.ks-btc-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 10px 0; }
+.ks-big { font-size: 24px; font-weight: 800; }
+@media (max-width: 520px) { .ks-big { font-size: 18px; } }
+.ks-odds { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+.ks-odds > div { display: flex; flex-direction: column; gap: 2px; } .ks-odds b { font-size: 15px; }
+.ks-grid { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; margin: 8px 0; }
+@media (max-width: 700px) { .ks-grid { grid-template-columns: repeat(16, 1fr); } }
+.ks-grid i { aspect-ratio: 1; border-radius: 3px; background: var(--border); }
+.ks-grid i.ok { background: var(--good-text); } .ks-grid i.bad { background: var(--bad-text); }
+.ks-grid i.bet { outline: 2px solid var(--text-primary); outline-offset: -2px; }
+.tl-k.ring { background: transparent; outline: 2px solid var(--text-primary); outline-offset: -2px; border-radius: 2px; }
+.ks-opp, .ks-bet { display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; gap: 10px; padding: 10px 0; border-top: 1px solid var(--border); align-items: start; }
+.ks-bet { grid-template-columns: minmax(0, 1fr) auto; }
+.ks-rank { color: var(--text-secondary); font-weight: 700; padding-top: 2px; }
+.ks-opp-title { font-weight: 600; font-size: 14px; }
+.ks-chips { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 4px; }
+.ks-opp-num { text-align: right; white-space: nowrap; }
+.ks-side { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 12px; }
+.ks-side.yes { background: color-mix(in srgb, var(--good-text) 18%, transparent); color: var(--good-text); }
+.ks-side.no { background: color-mix(in srgb, var(--bad-text) 18%, transparent); color: var(--bad-text); }
+.ks-list { margin: 6px 0; padding-left: 18px; line-height: 1.55; font-size: 13.5px; }
+#tab-kalshi h3 { font-size: 13px; margin: 12px 0 2px; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .08em; }
+/* wins and losses by hour */
+.hg { display: grid; gap: 3px; align-items: center; font-size: 11px; overflow-x: auto; }
+.hg-h { text-align: center; color: var(--text-secondary); }
+.hg-d { color: var(--text-secondary); white-space: nowrap; }
+.hg-c { height: 18px; border-radius: 3px; background: var(--border); }
+.hg-c.up { background: var(--good-text); } .hg-c.down { background: var(--bad-text); } .hg-c.flat { background: var(--text-secondary); }
+.hg-c.none { opacity: .35; }
+.hg-t { text-align: center; font-variant-numeric: tabular-nums; font-size: 10px; }
+.hg-t.up { color: var(--good-text); } .hg-t.down { color: var(--bad-text); }
+.ks-chips .pill { font-size: 11px; font-weight: 600; padding: 2px 8px; }

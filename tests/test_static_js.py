@@ -8,7 +8,7 @@ STATIC = Path(__file__).resolve().parents[1] / "ai_trader" / "app" / "static"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
-@pytest.mark.parametrize("name", ["app.js", "desk.js", "academy.js", "hq.js", "theme.js", "sw.js", "chart3d.js", "hq3d.js"])
+@pytest.mark.parametrize("name", ["app.js", "desk.js", "academy.js", "kalshi.js", "hq.js", "theme.js", "sw.js", "chart3d.js", "hq3d.js"])
 def test_app_scripts_parse(name):
     """A single syntax error stops the whole app from drawing, so check every script parses."""
     path = STATIC / name

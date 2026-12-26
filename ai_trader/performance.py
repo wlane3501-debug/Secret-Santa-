@@ -136,7 +136,29 @@ def summarize(closes: list[dict], now: pd.Timestamp, crypto: bool = False) -> di
             curve.append([str(c["time"]), round(run, 2)])
     week_start = now.normalize() - pd.Timedelta(days=6)
     review = weekly_review([c for c in closes if week_start <= c["time"] <= now], crypto)
-    return {"periods": periods, "curve": curve, "review": review, "as_of": str(now)}
+    return {"periods": periods, "curve": curve, "review": review, "hours": hour_grid(closes, now, crypto),
+            "as_of": str(now)}
+
+
+def hour_grid(closes: list[dict], now: pd.Timestamp, crypto: bool = False, days: int = 10) -> dict:
+    """Wins and losses by hour of day: a cell per (trading day, hour) for the last `days` days with
+    trades, plus totals per hour over 30 days, to see which hours make or lose money."""
+    hours = list(range(24)) if crypto else list(range(9, 16))
+    recent = sorted({c["time"].normalize() for c in closes if c["time"] <= now})[-days:]
+    cells = []
+    for d in recent:
+        row = []
+        for h in hours:
+            cs = [c for c in closes if c["time"].normalize() == d and c["time"].hour == h]
+            row.append({"n": len(cs), "pnl": round(sum(c["pnl"] for c in cs), 2), "won": sum(c["pnl"] > 0 for c in cs)})
+        cells.append({"day": str(d.date()), "cells": row})
+    start = now.normalize() - pd.Timedelta(days=29)
+    by_hour = []
+    for h in hours:
+        cs = [c for c in closes if start <= c["time"] <= now and c["time"].hour == h]
+        by_hour.append({"hour": h, "trades": len(cs), "won": sum(c["pnl"] > 0 for c in cs),
+                        "pnl": round(sum(c["pnl"] for c in cs), 2)})
+    return {"hours": hours, "days": cells, "by_hour": by_hour}
 
 
 def demo_closes(trades) -> list[dict]:

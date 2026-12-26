@@ -291,8 +291,8 @@ def test_restart_closes_its_own_leftovers_but_not_other_holdings(tmp_path):
         {"symbol": "S01", "event": "ENTRY", "qty": 5}, {"symbol": "S01", "event": "EXIT"},
         {"symbol": "S02", "event": "SHADOW ENTRY", "qty": 7},
     ]) + "\n")
-    import datetime as _dt
-    (tmp_path / "2026-12-24.jsonl").rename(tmp_path / f"{_dt.date.today():%Y-%m-%d}.jsonl")
+    # the desk names journal files by New York date
+    (tmp_path / "2026-12-24.jsonl").rename(tmp_path / f"{pd.Timestamp.now(tz='America/New_York'):%Y-%m-%d}.jsonl")
     broker = FakeBroker(data, held={"S00": 10, "S01": 3, "S02": 7, "QQQ": -16})
     s = LiveSession(list(data), TraderConfig(), broker=broker, journal_dir=tmp_path)
     s.warm_start(days=3)

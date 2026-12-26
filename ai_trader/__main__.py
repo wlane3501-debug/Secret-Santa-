@@ -9,6 +9,7 @@
     python -m ai_trader app --host 0.0.0.0             # reachable from your phone on Wi-Fi
     python -m ai_trader app --alpaca --symbols AAPL,MSFT
     python -m ai_trader app --alpaca --crypto --port 8001   # 24/7 crypto paper desk
+    python -m ai_trader app --alpaca --kalshi          # stocks desk plus the Kalshi paper bot
     python -m ai_trader lab                            # overnight testing on months of real prices
 """
 
@@ -122,9 +123,14 @@ def main(argv=None) -> None:
     ap_.add_argument("--symbols", default="", help="with --alpaca: comma list (default AAPL,MSFT,NVDA)")
     ap_.add_argument("--live", action="store_true", help="REAL MONEY (with --alpaca): also needs AI_TRADER_ALLOW_LIVE=yes")
     ap_.add_argument("--peer-port", type=int, help="port of the other desk (stocks <-> crypto); default 8000/8001")
+    ap_.add_argument("--kalshi", action="store_true",
+                     help="also run the Kalshi paper bot (scans Kalshi, paper-bets the best edges; no real orders)")
     ap_.add_argument("--speed", type=float, default=8.0, help="demo: simulated bars per second")
     ap_.add_argument("--trend-strength", type=float, default=2.5, help="demo market edge (see README)")
 
+    sub.add_parser("notes", help="write today's note to the Obsidian-friendly notes folder (~/.ai_trader/vault)")
+    kb = sub.add_parser("kalshi", help="run only the Kalshi paper bot, printing what it does")
+    kb.add_argument("--minutes", type=float, default=0, help="stop after this long (0 = keep running)")
     dg = sub.add_parser("diagnose", help="break down why the stock desk wins and loses, on months of real prices")
     dg.add_argument("-v", "--verbose", action="store_true")
     ac = sub.add_parser("academy", help="classrooms of AI students test and invent day-trading methods")
@@ -157,6 +163,25 @@ def main(argv=None) -> None:
 
     args = ap.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING, format="%(asctime)s %(message)s")
+    if args.cmd == "notes":
+        from .vault import main as notes_main
+        notes_main()
+        return
+    if args.cmd == "kalshi":
+        import time as _t
+
+        from .kalshi.bot import KalshiBot
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
+        bot, t0 = KalshiBot(), _t.time()
+        while not args.minutes or _t.time() - t0 < args.minutes * 60:
+            bot.step()
+            l, sc = bot.live15, bot.scan_stats
+            print(f"BTC {l.get('spot')} target {l.get('target')} left {l.get('left')}s model {l.get('p_model')} "
+                  f"Kalshi {l.get('yes_bid')}/{l.get('yes_ask')} -> {l.get('decision', l.get('status'))} | "
+                  f"scan: {sc.get('markets', 0)} markets, {sc.get('opportunities', 0)} edges | equity {bot.equity():.2f}",
+                  flush=True)
+            _t.sleep(bot.tick_seconds)
+        return
     if args.cmd == "diagnose":
         import json as _json
 
@@ -190,6 +215,10 @@ def main(argv=None) -> None:
             runner.peer.port, runner.peer.cmd = _peer(args, cfg)
         else:
             runner = DeskRunner("demo", cfg=cfg, speed=args.speed, trend_strength=args.trend_strength)
+        if args.kalshi and not cfg.crypto:
+            from .kalshi.bot import KalshiBot
+
+            runner.kalshi = KalshiBot()
         serve(runner, args.host, args.port)
         return
 
