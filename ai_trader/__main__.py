@@ -70,7 +70,10 @@ def set_max_positions(cfg, n: int) -> None:
     positions each one is smaller (e.g. stocks: 15 positions -> at most 10% of equity each)."""
     n = max(1, min(int(n), 25))
     cfg.risk.max_open_positions = n
-    cfg.risk.max_position_pct = min(cfg.risk.max_position_pct, max(1.5 * cfg.risk.max_gross_exposure / n, 0.02))
+    cap = 1.5 * cfg.risk.max_gross_exposure / n
+    if n >= 5:  # backtests: at 5+ positions, 10% each beat larger sizes (smaller losses in weak months)
+        cap = min(cap, 0.10 * cfg.risk.max_gross_exposure)
+    cfg.risk.max_position_pct = min(cfg.risk.max_position_pct, max(cap, 0.02))
 
 
 def _peer(args, cfg) -> tuple[int, list[str] | None]:

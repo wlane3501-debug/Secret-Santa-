@@ -6,7 +6,7 @@
 const TOKEN_KEY = "ai-desk-token";
 let token = localStorage.getItem(TOKEN_KEY);
 let state = null;
-const TABS = ["home", "desk", "kalshi", "lab", "academy", "consumer", "housing", "agents", "activity", "backtest"];
+const TABS = ["home", "desk", "kalshi", "lab", "academy", "consumer", "analysts", "housing", "agents", "activity", "backtest"];
 let tab = TABS.includes(sessionStorage.getItem("tab")) ? sessionStorage.getItem("tab") : "home";
 let pollTimer = null;
 let chartBusy = false; // finger on the chart: don't redraw under it
@@ -115,11 +115,13 @@ function setTab(name) {
   if (name === "lab") Desk.pollLab();
   if (name === "academy") Academy.poll();
   if (name === "kalshi") Kalshi.poll();
+  if (name === "analysts") Analysts.poll();
   if (name === "consumer" || name === "housing") Desk.pollIntel();
   if (name === "home" && hqMode === "3d") setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
   window.scrollTo({ top: 0 });
 }
 for (const b of document.querySelectorAll(".tabbar button[data-tab]")) b.addEventListener("click", () => setTab(b.dataset.tab));
+$("analysts-refresh").addEventListener("click", () => Analysts.poll(true));
 $("nav-more").addEventListener("click", () => $("more-sheet").showModal());
 for (const b of document.querySelectorAll("#more-sheet [data-go]")) b.addEventListener("click", () => { $("more-sheet").close(); setTab(b.dataset.go); });
 const openHelp = () => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); $("help-sheet").showModal(); };

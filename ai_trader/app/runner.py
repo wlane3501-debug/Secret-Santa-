@@ -109,6 +109,9 @@ class DeskRunner:
         self.sources = Sources()
         self.intel: dict = {"status": "not loaded yet"}
         self._intel_lock = threading.Lock()
+        from ..crowd import CrowdWatch
+        self.crowd = CrowdWatch()
+        self._crowd_thread = None
         self._intel_thread: threading.Thread | None = None
         from .procs import Academy, Peer
 
@@ -187,7 +190,18 @@ class DeskRunner:
                     log.warning("housing analyst failed: %s", e)
                 if not pulse["offline"]:
                     pulse["ai_brief"] = self.research.brief("consumer", gemini_prompt(pulse))
-                result = {"consumer": pulse, "housing": house, "updated": time.time(), "status": "ready",
+                advisors = None
+                if not self.cfg.crypto:  # one set of reads (the stock desk's), not one per desk
+                    try:
+                        from ..advisors import run_all
+                        snap = self.snapshot()
+                        money = {k: snap.get(k) for k in ("equity", "day_pnl", "total_return_pct", "drawdown_pct",
+                                                          "trades_today", "wins_today")}
+                        money["open_positions"] = len(snap.get("positions") or [])
+                        advisors = run_all(self.sources, list(self.symbols), money)
+                    except Exception as e:
+                        log.warning("advisors failed: %s", e)
+                result = {"consumer": pulse, "housing": house, "advisors": advisors, "updated": time.time(), "status": "ready",
                           "fred": self.sources.has_fred, "errors": dict(self.sources.errors)}
             except Exception as e:
                 log.exception("intel refresh failed")
@@ -197,6 +211,16 @@ class DeskRunner:
         self._intel_thread = threading.Thread(target=work, daemon=True, name="intel")
         self._intel_thread.start()
         return self.intel_state()
+
+    def crowd_state(self, force: bool = False) -> dict:
+        """What traders online are trading (refreshed in the background, every 15 minutes)."""
+        busy = self._crowd_thread is not None and self._crowd_thread.is_alive()
+        stale = force or not self.crowd.data or time.time() - self.crowd.data.get("time", 0) > self.crowd.ttl
+        if stale and not busy:
+            self._crowd_thread = threading.Thread(target=lambda: self.crowd.refresh(list(self.symbols), force=force),
+                                                  daemon=True, name="crowd")
+            self._crowd_thread.start()
+        return clean(dict(self.crowd.data) or {"loading": True})
 
     def intel_state(self) -> dict:
         with self._intel_lock:

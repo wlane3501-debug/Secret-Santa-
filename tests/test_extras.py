@@ -243,3 +243,57 @@ def test_quality_rater_skips_falling_and_weak_stocks():
     assert q.gate(NS(symbol="UP", direction=1), row) is None
     assert "strongest" in q.gate(NS(symbol="UP", direction=-1), row)["why"]
     assert q.ratings()["UP"]["grade"] == "A"
+
+
+def _fake_src():
+    import numpy as np
+    import pandas as pd
+
+    class Src:
+        def daily(self, sym, years=2):
+            n = 300
+            drift = {"GOOD": 0.002, "BAD": -0.004}.get(sym, 0.0005)
+            px = 100 * np.exp(np.cumsum(np.full(n, drift) + 0.001 * np.sin(np.arange(n))))
+            return pd.DataFrame({"close": px}, index=pd.bdate_range("2025-01-01", periods=n))
+    return Src()
+
+
+def test_advisors_rules_and_grades(tmp_path):
+    from ai_trader.advisors import run_all
+    out = run_all(_fake_src(), ["GOOD", "BAD", "MID"], {"equity": 1000, "total_return_pct": 1.0, "day_pnl": 5},
+                  client=None, folder=tmp_path)
+    assert out["grades"]["GOOD"] == "A" and out["grades"]["BAD"] == "D"
+    assert set(out["reads"]) == {"trend", "market", "invest"}
+    inv = out["reads"]["invest"]["read"]["ideas"]
+    assert any(i["name"] == "BAD" and i["horizon"] == "avoid" for i in inv)
+    assert run_all(_fake_src(), ["GOOD"], client=None, folder=tmp_path)["time"] == out["time"]
+
+
+def test_advisors_call_haiku_cheaply(tmp_path):
+    import json as _j
+    from types import SimpleNamespace as NS
+    from ai_trader.advisors import run_all
+    calls = []
+
+    class Msgs:
+        def create(self, **kw):
+            calls.append(kw)
+            body = {"headline": "h", "summary": "s", "highlights": [], "ideas": [], "watch_next": []}
+            return NS(stop_reason="end_turn", content=[NS(type="text", text=_j.dumps(body))],
+                      usage=NS(input_tokens=1500, output_tokens=400))
+    out = run_all(_fake_src(), ["GOOD"], client=NS(messages=Msgs()), folder=tmp_path)
+    assert len(calls) == 3 and all(c["model"] == "claude-haiku-5-5" and c["output_config"]["effort"] == "low" for c in calls)
+    assert all(r["source"] == "claude" for r in out["reads"].values())
+    assert out["spend_total_usd"] == 0.00105
+
+
+def test_crowd_watch_parses_public_feeds():
+    from ai_trader.crowd import APE, ST_TRENDING, CrowdWatch
+    msgs = [{"entities": {"sentiment": {"basic": b}}} for b in ("Bullish", "Bullish", "Bearish", None)]
+    feeds = {ST_TRENDING: {"symbols": [{"symbol": "NVDA", "title": "NVIDIA", "watchlist_count": 900}]},
+             APE: {"results": [{"ticker": "TSLA", "name": "Tesla", "mentions": "300", "mentions_24h_ago": "100", "rank": 1}]}}
+    cw = CrowdWatch(get=lambda url: feeds.get(url) or ({"messages": msgs} if "NVDA" in url else None))
+    d = cw.refresh(["NVDA", "AAPL"])
+    assert d["stocktwits"][0]["bullish_pct"] == 67 and d["reddit"][0]["change_pct"] == 200
+    assert d["on_your_watchlist"] == ["NVDA"] and d["ok"]
+    assert CrowdWatch(get=lambda url: None).refresh()["ok"] is False

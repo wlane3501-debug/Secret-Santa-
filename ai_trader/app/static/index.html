@@ -21,6 +21,7 @@
   <script src="/static/desk.js" defer></script>
   <script src="/static/academy.js" defer></script>
   <script src="/static/kalshi.js" defer></script>
+  <script src="/static/analysts.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -196,6 +197,12 @@
       <div id="cons-body"></div>
     </section>
 
+    <section id="tab-analysts" class="tab" hidden aria-labelledby="nav-analysts">
+      <div class="page-head"><h1>Analysts</h1><button class="btn tiny" type="button" id="analysts-refresh">Refresh</button></div>
+      <p class="lead muted">Three low-cost AI analysts (trends, market and money, short- and long-term investing) and a watchdog on what traders online are trading.</p>
+      <div id="analysts-body"></div>
+    </section>
+
     <section id="tab-housing" class="tab" hidden aria-labelledby="nav-housing">
       <div class="page-head"><h1>Housing Watch</h1><button class="btn tiny" type="button" data-refresh-intel>Refresh</button></div>
       <p class="lead muted">A stress gauge built from home builders, mortgage lenders, real-estate stocks and interest rates, plus paper practice of betting against housing if it cracks.</p>
@@ -260,6 +267,7 @@
     <button id="nav-backtest" data-tab="backtest" class="secondary"><span class="ico" aria-hidden="true">↻</span>Practice run</button>
     <span class="nav-group">The world</span>
     <button id="nav-consumer" data-tab="consumer" class="secondary"><span class="ico" aria-hidden="true">🛒</span>Spending</button>
+    <button id="nav-analysts" data-tab="analysts" class="secondary"><span class="ico" aria-hidden="true">◎</span>Analysts</button>
     <button id="nav-housing" data-tab="housing" class="secondary"><span class="ico" aria-hidden="true">⌂</span>Housing</button>
     <span class="nav-group">The team</span>
     <button id="nav-agents" data-tab="agents" class="secondary"><span class="ico" aria-hidden="true">⬡</span>Heroes</button>
@@ -274,6 +282,7 @@
         <button type="button" data-go="lab"><span class="ico" aria-hidden="true">⚗</span><span><b>Tests</b><span class="muted small">90-day contests and the overnight tests on real prices</span></span></button>
         <button type="button" data-go="backtest"><span class="ico" aria-hidden="true">↻</span><span><b>Practice run</b><span class="muted small">Watch the desk trade a made-up market</span></span></button>
         <button type="button" data-go="consumer"><span class="ico" aria-hidden="true">🛒</span><span><b>Spending</b><span class="muted small">What people are buying, and which stocks it touches</span></span></button>
+        <button type="button" data-go="analysts"><span class="ico" aria-hidden="true">◎</span><span><b>Analysts</b><span class="muted small">Trends, market and money, investing, and the crowd watchdog</span></span></button>
         <button type="button" data-go="housing"><span class="ico" aria-hidden="true">⌂</span><span><b>Housing</b><span class="muted small">Home prices, mortgage rates and building</span></span></button>
         <button type="button" data-go="agents"><span class="ico" aria-hidden="true">⬡</span><span><b>Heroes</b><span class="muted small">Meet the AI team and see how each is doing</span></span></button>
         <button type="button" data-help><span class="ico" aria-hidden="true">?</span><span><b>Help and word list</b><span class="muted small">What every term on these screens means</span></span></button>

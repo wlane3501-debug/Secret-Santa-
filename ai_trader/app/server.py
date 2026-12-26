@@ -146,6 +146,9 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
             return JSONResponse(runner.refresh_intel(force=True))
         return JSONResponse(runner.intel_state())
 
+    async def crowd(request: Request):
+        return JSONResponse(runner.crowd_state(force=request.method == "POST"))
+
     async def control(request: Request):
         try:
             body = await request.json()
@@ -185,6 +188,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),
         Route("/api/intel", guard(intel), methods=["GET", "POST"]),
+        Route("/api/crowd", guard(crowd), methods=["GET", "POST"]),
         Mount("/static", StaticFiles(directory=STATIC)),
     ]
     return Starlette(routes=routes, middleware=[Middleware(SecurityHeaders)])
