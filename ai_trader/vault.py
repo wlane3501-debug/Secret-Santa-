@@ -102,8 +102,8 @@ def _weather_section() -> list[str]:
         return []
     lines = ["## Market weather for the next session", "", f"**{w['state']}** (data as of {w['as_of']})", ""]
     lines += [f"- {r}" for r in w["reasons"]] or ["- calm: nothing in bonds, credit, volatility or the yen is flashing"]
-    lines += ["", f"VIX {w.get('vix')} · junk spread {w.get('hy_oas')}% · 10y−2y {w.get('curve')}% · "
-                  f"real 10y {w.get('real10')}% · USD/JPY {w.get('usdjpy')} · net liquidity ${w.get('net_liquidity_t')}T", ""]
+    lines += ["", f"VIX {w.get('vix')} · 10-year yield {w.get('ten_year')}% · 10y minus 3-month {w.get('curve')}% · "
+                  f"USD/JPY {w.get('usdjpy')}", ""]
     return lines
 
 

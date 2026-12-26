@@ -19,11 +19,10 @@ from ai_trader.weather import MarketWeather, weather_table
 def _series(days=60, calm=True):
     idx = pd.bdate_range("2026-09-01", periods=days)
     flat = lambda v: pd.Series(v, index=idx, dtype=float)
-    s = {"hy_oas": flat(3.0), "vix": flat(15.0), "real10": flat(1.8), "usdjpy": flat(150.0),
-         "sp500": pd.Series(np.linspace(6000, 6300, days), index=idx), "curve": flat(0.5),
-         "fed_assets": flat(6.6e6), "tga": flat(0.7e6), "rrp": flat(100.0)}
-    if not calm:  # junk spreads blow out in the last week while stocks keep rising
-        s["hy_oas"].iloc[-5:] = [3.1, 3.2, 3.3, 3.4, 3.5]
+    s = {"hyg": flat(80.0), "ief": flat(95.0), "vix": flat(15.0), "tnx": flat(4.2), "irx": flat(4.0),
+         "usdjpy": flat(150.0), "sp500": pd.Series(np.linspace(600, 630, days), index=idx)}
+    if not calm:  # junk bonds slide in the last week while stocks keep rising
+        s["hyg"].iloc[-5:] = [79.6, 79.2, 78.8, 78.4, 78.0]
     return s, idx
 
 

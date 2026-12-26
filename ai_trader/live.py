@@ -244,7 +244,7 @@ class LiveSession:
             self.desk.gates.append(self._weather_gate)
 
     def refresh_weather(self, force: bool = False) -> None:
-        """Reload the market weather from FRED in the background (every 6 hours)."""
+        """Reload the market weather (Yahoo daily prices) in the background (every 6 hours)."""
         import threading
         import time as _t
         if self.cfg.crypto or (not force and _t.time() - self._weather_at < 6 * 3600):

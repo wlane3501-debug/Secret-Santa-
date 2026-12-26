@@ -6,69 +6,41 @@ widen while stocks still rise ("credit divergence"), when the fear gauge spikes,
 (carry trades unwinding) or real rates squeeze, breakouts tend to fail. On those days the desk
 skips new long trades, and trades smaller on merely shaky days.
 
-All data is free and keyless from FRED (Federal Reserve Bank of St. Louis) and only yesterday's
-values are used for today's decision, so the backtest can't peek ahead.
+All data is free daily prices from Yahoo Finance (the same keyless source the desk already uses):
+the VIX, the junk-bond fund HYG against Treasuries (IEF), the 10-year yield, the yen and SPY.
+Only yesterday's values are used for today's decision, so the backtest can't peek ahead.
 """
 
 from __future__ import annotations
 
-import io
 import logging
 import time
-from pathlib import Path
 
 import pandas as pd
-import requests
 
-from .sources import USER_AGENT, Cache
+from .sources import Sources
 
 log = logging.getLogger(__name__)
 
-SERIES = {
-    "hy_oas": "BAMLH0A0HYM2",   # junk-bond spread over Treasuries, %
-    "curve": "T10Y2Y",          # 10-year minus 2-year Treasury yield, %
-    "real10": "DFII10",         # 10-year real (inflation-protected) yield, %
-    "vix": "VIXCLS",            # S&P 500 fear gauge
-    "usdjpy": "DEXJPUS",        # yen per dollar
-    "sp500": "SP500",
-    "fed_assets": "WALCL",      # Fed balance sheet, $M (weekly)
-    "tga": "WTREGEN",           # Treasury's cash account, $M (weekly)
-    "rrp": "RRPONTSYD",         # reverse repo, $B (daily)
+SYMBOLS = {
+    "vix": "^VIX",      # S&P 500 fear gauge
+    "hyg": "HYG",       # junk-bond fund
+    "ief": "IEF",       # 7-10 year Treasury fund (HYG/IEF falling = credit spreads widening)
+    "tnx": "^TNX",      # 10-year Treasury yield, %
+    "irx": "^IRX",      # 3-month bill yield, %
+    "usdjpy": "JPY=X",  # yen per dollar
+    "sp500": "SPY",
 }
 
 
-def fetch_series(name: str, http: requests.Session | None = None, cache: Cache | None = None,
-                 ttl: float = 6 * 3600) -> pd.Series:
-    cache = cache or Cache()
-    key = f"fredcsv:{name}"
-    hit = cache.get(key, ttl)
-    if hit is None:
-        http = http or requests.Session()
-        try:
-            r = http.get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": name},
-                         headers={"User-Agent": USER_AGENT}, timeout=25)
-            r.raise_for_status()
-            hit = r.text
-            cache.put(key, hit)
-        except requests.RequestException as e:
-            hit = cache.stale(key)
-            if hit is None:
-                raise
-            log.warning("FRED %s unreachable (%s); using the last saved copy", name, e)
-    df = pd.read_csv(io.StringIO(hit))
-    df.columns = ["date", "value"]
-    s = pd.to_numeric(df["value"], errors="coerce")
-    s.index = pd.to_datetime(df["date"])
-    return s.dropna()
-
-
-def load_all(**kw) -> dict[str, pd.Series]:
+def load_all(sources: Sources | None = None) -> dict[str, pd.Series]:
+    src = sources or Sources()
     out = {}
-    for k, sid in SERIES.items():
+    for k, sym in SYMBOLS.items():
         try:
-            out[k] = fetch_series(sid, **kw)
+            out[k] = src.daily(sym, years=2)["close"]
         except Exception as e:
-            log.warning("market weather: %s unavailable: %s", sid, e)
+            log.warning("market weather: %s unavailable: %s", sym, e)
     return out
 
 
@@ -83,24 +55,22 @@ def weather_table(series: dict[str, pd.Series]) -> pd.DataFrame:
     def pch(col, n):
         return df[col] / df[col].shift(n) - 1 if col in df else pd.Series(0.0, index=df.index)
 
-    credit_widen = chg("hy_oas", 5) >= 0.20
+    if {"hyg", "ief"} <= set(df):
+        credit = df["hyg"] / df["ief"]
+        credit_widen = credit / credit.shift(5) - 1 <= -0.008  # junk bonds lag Treasuries by 0.8%+ in a week
+    else:
+        credit_widen = pd.Series(False, index=df.index)
     out["credit_divergence"] = credit_widen & (pch("sp500", 5) > 0)
     out["credit_widening"] = credit_widen
     vix = df["vix"] if "vix" in df else pd.Series(0.0, index=df.index)
     out["vix_storm"] = (vix >= 25) | (pch("vix", 5) >= 0.25)
-    out["real_rate_squeeze"] = chg("real10", 5) >= 0.15
+    out["rate_squeeze"] = chg("tnx", 5) >= 0.20
     out["yen_unwind"] = pch("usdjpy", 5) <= -0.025
-    if {"fed_assets", "tga", "rrp"} <= set(df):
-        net = df["fed_assets"] - df["tga"] - df["rrp"] * 1000
-        out["net_liquidity_t"] = net / 1e6
-        out["liquidity_drain"] = net / net.shift(20) - 1 <= -0.015
-    else:
-        out["net_liquidity_t"] = float("nan")
-        out["liquidity_drain"] = False
-    for col in ("vix", "hy_oas", "curve", "real10", "usdjpy"):
+    out["curve"] = df["tnx"] - df["irx"] if {"tnx", "irx"} <= set(df) else float("nan")
+    for col in ("vix", "tnx", "usdjpy"):
         out[col] = df[col] if col in df else float("nan")
-    out["block_longs"] = out.credit_divergence | out.vix_storm | out.yen_unwind | (credit_widen & out.real_rate_squeeze)
-    shaky = out.real_rate_squeeze | out.liquidity_drain | credit_widen
+    out["block_longs"] = out.credit_divergence | out.vix_storm | out.yen_unwind | (credit_widen & out.rate_squeeze)
+    shaky = out.rate_squeeze | credit_widen
     out["size_mult"] = 1.0
     out.loc[shaky & ~out.block_longs, "size_mult"] = 0.5
     out["state"] = "risk-on"
@@ -110,11 +80,11 @@ def weather_table(series: dict[str, pd.Series]) -> pd.DataFrame:
         {"block_longs": bool, "credit_divergence": bool, "vix_storm": bool, "yen_unwind": bool})
 
 
-REASONS = {"credit_divergence": "credit divergence (junk-bond spreads widening while stocks rise)",
+REASONS = {"credit_divergence": "credit divergence (junk bonds falling behind while stocks rise)",
            "vix_storm": "volatility storm (fear gauge high or spiking)",
            "yen_unwind": "yen jumping (carry trades unwinding)",
-           "real_rate_squeeze": "real-rate squeeze", "liquidity_drain": "Fed liquidity draining",
-           "credit_widening": "junk-bond spreads widening"}
+           "rate_squeeze": "rate squeeze (10-year yield up 0.2%+ in a week)",
+           "credit_widening": "junk bonds falling behind Treasuries"}
 
 
 class MarketWeather:
@@ -143,8 +113,8 @@ class MarketWeather:
         reasons = [REASONS[k] for k in REASONS if bool(r.get(k, False))]
         return {"state": r["state"], "block_longs": bool(r["block_longs"]), "size_mult": float(r["size_mult"]),
                 "reasons": reasons, "as_of": str(prior.index[-1].date()),
-                "vix": _f(r.get("vix")), "hy_oas": _f(r.get("hy_oas")), "curve": _f(r.get("curve")),
-                "real10": _f(r.get("real10")), "usdjpy": _f(r.get("usdjpy")), "net_liquidity_t": _f(r.get("net_liquidity_t"))}
+                "vix": _f(r.get("vix")), "ten_year": _f(r.get("tnx")), "curve": _f(r.get("curve")),
+                "usdjpy": _f(r.get("usdjpy"))}
 
     def gate(self, proposal, row) -> dict | None:
         """Desk gate: block new longs on risk-off days, halve size on shaky days."""
