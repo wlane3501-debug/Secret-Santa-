@@ -76,6 +76,7 @@ class Desk:
         # Extra checks before a new trade (market weather, price sanity): each returns None, or
         # {"block": True, "why": ...} to skip the trade, or {"size": 0.5, "why": ...} to shrink it.
         self.gates: list = []
+        self.watchers: list = []  # called with (symbol, row) on every bar, before any decision
         self._last_block: dict = {}
 
     @property
@@ -147,6 +148,11 @@ class Desk:
             self.risk.on_new_day(day, self.portfolio.equity())
         bar = self._bar_index.get(symbol, -1) + 1
         self._bar_index[symbol] = bar
+        for w in self.watchers:
+            try:
+                w(symbol, row)
+            except Exception as e:
+                log.debug("watcher failed: %s", e)
         self.bar_log.setdefault(symbol, deque(maxlen=400)).append(
             (row.name, *(_f(row.get(k)) for k in ("open", "high", "low", "close", "volume", "vwap", "ema_fast",
                                                     "ema_slow"))))

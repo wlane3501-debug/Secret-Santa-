@@ -126,3 +126,23 @@ def test_daily_note_keeps_my_notes(tmp_path, monkeypatch):
     v.write_day(day, root=tmp_path / "vault")
     assert "remember: AAPL loves mornings" in p.read_text()
     assert "[[2026-12-22]]" in (tmp_path / "vault" / "Home.md").read_text()
+
+
+def test_trade_odds_replays_history_and_blocks_bad_bets():
+    from types import SimpleNamespace as NS
+    from ai_trader.agents.base import TradeProposal
+    from ai_trader.odds import TradeOdds
+    rng = np.random.default_rng(1)
+    to = TradeOdds(horizon=12, min_samples=100)
+    px = 100.0
+    for _ in range(1200):  # steady uptrend with noise
+        px *= 1 + 0.0008 + rng.normal(0, 0.002)
+        to.observe("UP", NS(high=px * 1.001, low=px * 0.999, close=px))
+    good = TradeProposal("UP", 1, 0.7, px, px * 0.995, px * 1.005, "trend")
+    o = to.odds("UP", 1, px, px * 0.995, px * 1.005)
+    assert o and o["target"] > o["stop"] and o["expect_r"] > 0 and abs(o["target"] + o["stop"] + o["neither"] - 1) < 1e-6
+    assert to.gate(good, None) is None
+    bad = TradeProposal("UP", -1, 0.7, px, px * 1.005, px * 0.995, "trend")  # shorting the uptrend
+    g = to.gate(bad, None)
+    assert g and g["block"] and g["why"].startswith("trade odds")
+    assert to.odds("NEW", 1, 100, 99, 101) is None  # not enough history yet: never blocks

@@ -55,6 +55,12 @@ SETUPS: dict[str, dict] = {
     "weather_block": {"_weather": "block"},
     "weather_shrink": {"_weather": "shrink"},
     "weather_both": {"_weather": "both"},
+    # Trade odds ("time machine"): replay the stock's last ~20 days with each trade's own target and
+    # stop; skip (or halve) trades whose replayed result is negative after costs.
+    "odds_block": {"_odds": "block"},
+    "odds_shrink": {"_odds": "shrink"},
+    "odds_block_12": {"_odds": "block", "_odds_horizon": 12},
+    "odds_block_48": {"_odds": "block", "_odds_horizon": 48},
 }
 
 
@@ -62,6 +68,8 @@ def _one(args) -> dict:
     name, changes, first, second, weather = args
     changes = dict(changes)
     mode = changes.pop("_weather", None)
+    odds_mode = changes.pop("_odds", None)
+    horizon = changes.pop("_odds_horizon", 24)
     out = {"setup": name}
     for half, part in (("h1", first), ("h2", second)):
         cfg = nightly.apply(nightly.market_config("stocks"), changes)
@@ -72,8 +80,17 @@ def _one(args) -> dict:
             desk = Desk(cfg)
             desk.gates.append(MarketWeather(weather, block=mode in ("block", "both"),
                                             shrink=mode in ("shrink", "both")).gate)
+        if odds_mode:
+            from .odds import TradeOdds
+            from .orchestrator import Desk
+            desk = desk or Desk(cfg)
+            to = TradeOdds(horizon=horizon, mode=odds_mode)
+            desk.watchers.append(to.observe)
+            desk.gates.append(to.gate)
         r = nightly.run_backtest(part, cfg, desk=desk)
         m = r.metrics
+        if odds_mode:
+            out[half + "_skipped"] = sum(v for k, v in r.rejections.items() if k.startswith("trade odds"))
         if mode:
             out[half + "_skipped"] = sum(v for k, v in r.rejections.items() if k.startswith("market weather"))
         out[half] = {"trades": m["trades"], "win": m.get("win_rate_pct"), "pf": m.get("profit_factor"),
