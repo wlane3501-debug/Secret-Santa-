@@ -61,6 +61,12 @@ SETUPS: dict[str, dict] = {
     "odds_shrink": {"_odds": "shrink"},
     "odds_block_12": {"_odds": "block", "_odds_horizon": 12},
     "odds_block_48": {"_odds": "block", "_odds_horizon": 48},
+    "pos5": {"risk.max_open_positions": 5, "risk.max_position_pct": 0.25},
+    "pos5_quality": {"risk.max_open_positions": 5, "risk.max_position_pct": 0.25, "_quality": {}},
+    "pos5_quality_strict": {"risk.max_open_positions": 5, "risk.max_position_pct": 0.25,
+                            "_quality": {"crash": -0.05, "drawdown": 0.08, "min_rank": 0.5}},
+    "pos5_quality_longs": {"risk.max_open_positions": 5, "risk.max_position_pct": 0.25, "_quality": {"shorts": False}},
+    "pos2_quality": {"_quality": {}},
     "pos15": {"risk.max_open_positions": 15, "risk.max_position_pct": 0.10},
     "pos15_corr": {"risk.max_open_positions": 15, "risk.max_position_pct": 0.10, "_corr": "block"},
     "pos15_corr_half": {"risk.max_open_positions": 15, "risk.max_position_pct": 0.10, "_corr": "shrink"},
@@ -75,6 +81,7 @@ def _one(args) -> dict:
     odds_mode = changes.pop("_odds", None)
     horizon = changes.pop("_odds_horizon", 24)
     corr_mode = changes.pop("_corr", None)
+    quality = changes.pop("_quality", None)
     corr_limit = changes.pop("_corr_limit", 0.80)
     out = {"setup": name}
     for half, part in (("h1", first), ("h2", second)):
@@ -93,6 +100,13 @@ def _one(args) -> dict:
             to = TradeOdds(horizon=horizon, mode=odds_mode)
             desk.watchers.append(to.observe)
             desk.gates.append(to.gate)
+        if quality is not None:
+            from .orchestrator import Desk
+            from .quality import QualityRater
+            desk = desk or Desk(cfg)
+            qr = QualityRater(**quality)
+            desk.watchers.append(qr.observe)
+            desk.gates.append(qr.gate)
         if corr_mode:
             from .correlation import CorrelationShield
             from .orchestrator import Desk
@@ -104,6 +118,8 @@ def _one(args) -> dict:
         m = r.metrics
         if odds_mode:
             out[half + "_skipped"] = sum(v for k, v in r.rejections.items() if k.startswith("trade odds"))
+        if quality is not None:
+            out[half + "_skipped"] = r.rejections.get("quality", 0)
         if corr_mode:
             out[half + "_skipped"] = r.rejections.get("correlated", 0)
         if mode:

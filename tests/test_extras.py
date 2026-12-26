@@ -223,3 +223,23 @@ def test_correlation_shield_blocks_the_same_bet_twice():
     assert sh.gate(NS(symbol="BBB", direction=-1), row) is None           # a hedge is fine
     assert sh.gate(NS(symbol="CCC", direction=1), row) is None            # unrelated stock is fine
     assert CorrelationShield(desk, mode="shrink").gate(NS(symbol="BBB", direction=1), row) is None  # no history yet
+
+
+def test_quality_rater_skips_falling_and_weak_stocks():
+    import numpy as np
+    import pandas as pd
+    from types import SimpleNamespace as NS
+    from ai_trader.quality import QualityRater
+    q = QualityRater()
+    days = pd.bdate_range("2026-01-01", periods=30)
+    paths = {"UP": np.linspace(100, 130, 30), "DOWN": np.linspace(100, 80, 30)}
+    for k in range(5):
+        paths[f"M{k}"] = np.linspace(100, 100 + 2 * k, 30)
+    for i, d in enumerate(days):
+        for s, p in paths.items():
+            q.observe(s, pd.Series({"close": p[i]}, name=d + pd.Timedelta(hours=15)))
+    row = pd.Series(name=days[-1], dtype=float)
+    assert "crashing" in q.gate(NS(symbol="DOWN", direction=1), row)["why"]
+    assert q.gate(NS(symbol="UP", direction=1), row) is None
+    assert "strongest" in q.gate(NS(symbol="UP", direction=-1), row)["why"]
+    assert q.ratings()["UP"]["grade"] == "A"
