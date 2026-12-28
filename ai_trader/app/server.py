@@ -141,6 +141,9 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
     async def forward(request: Request):
         return JSONResponse(runner.forward_state())
 
+    async def postest(request: Request):
+        return JSONResponse(runner.postest_state())
+
     async def intel(request: Request):
         if request.method == "POST":
             return JSONResponse(runner.refresh_intel(force=True))
@@ -187,6 +190,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/kalshi", guard(kalshi)),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),
+        Route("/api/position-test", guard(postest)),
         Route("/api/intel", guard(intel), methods=["GET", "POST"]),
         Route("/api/crowd", guard(crowd), methods=["GET", "POST"]),
         Mount("/static", StaticFiles(directory=STATIC)),

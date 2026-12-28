@@ -167,3 +167,22 @@ def test_new_routes_need_token_and_answer():
     assert "error" in c.get("/api/bars?symbol=NOPE", headers=h).json()
     assert clean({"a": np.float64(1.5), "b": float("nan"), "c": [np.int64(2)]}) == {"a": 1.5, "b": None, "c": [2]}
     assert date  # imported for the forward test
+
+
+def test_two_vs_five_position_test_runs_both_on_the_same_days(tmp_path):
+    from ai_trader.config import stock_config
+    from ai_trader.lab.positions import PositionTest
+
+    df = synthetic_market(days=4, seed=7, start_price=50.0)
+    days = sorted({d.date() for d in df.index.normalize()})
+    path = tmp_path / "pos.pkl"
+    pt = PositionTest(stock_config(), ["SYN0"], start=days[0], path=path)
+    assert pt.desks["2"].cfg.risk.max_open_positions == 2 and pt.desks["5"].cfg.risk.max_open_positions == 5
+    assert pt.sizes["5"] == 0.10 and pt.sizes["2"] > pt.sizes["5"]
+    pt.process_day(days[0], {"SYN0": df})
+    again = PositionTest.load_or_new(path, stock_config(), ["SYN0"], days[0])
+    again.process_day(days[0], {"SYN0": df})  # the same day twice is ignored
+    again.process_day(days[1], {"SYN0": df})
+    snap = again.snapshot()
+    assert snap["days"] == 2 and {r["positions"] for r in snap["rows"]} == {2, 5}
+    assert all(len(r["curve"]) == 2 for r in snap["rows"]) and "Too early" in snap["note"]

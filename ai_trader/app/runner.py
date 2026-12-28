@@ -27,6 +27,7 @@ from ..orchestrator import Desk
 from ..consumer import consumer_pulse, gemini_prompt
 from ..housing import housing_watch
 from ..lab.forward import ForwardTournament
+from ..lab.positions import PositionTest, default_start
 from ..lab.tournament import Tournament
 from ..research.gemini import GeminiResearcher
 from ..sources import Sources
@@ -103,6 +104,7 @@ class DeskRunner:
         # Proving Ground: a simulated 90-day tournament on demand, and the forward one that runs as days pass.
         self.tournament = Tournament()
         self.forward: ForwardTournament | None = None
+        self.postest: PositionTest | None = None
         self._forward_q: queue.Queue = queue.Queue()
         self._last_catchup = 0.0
         # Market intelligence (consumer + housing), refreshed in the background.
@@ -153,6 +155,10 @@ class DeskRunner:
             elif ft.symbols != self.symbols:
                 log.info("forward tournament keeps its original %d symbols for a fair 90 days", len(ft.symbols))
             self.forward = ft
+        if self.postest is None and not getattr(self.cfg, "crypto", False):
+            self.postest = PositionTest.load_or_new(Path.home() / ".ai_trader" / "proving_ground" / "positions_2v5.pkl",
+                                                    self.cfg, self.symbols, default_start())
+        self._postest_catchup()
         ft, broker = self.forward, self.session.broker
         now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
         last = date.fromisoformat(ft.processed[-1]) if ft.processed else None
@@ -262,6 +268,37 @@ class DeskRunner:
         else:
             name, text = "closing", "Managing open trades only. All flat when the UTC day ends"
         return {"name": name, "text": text, "first": first, "last": last}
+
+    def _postest_catchup(self) -> None:
+        """Feed every finished session the 2-vs-5 test hasn't seen yet (same real bars to both)."""
+        pt = self.postest
+        if pt is None:
+            return
+        broker = self.session.broker
+        now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
+        last = date.fromisoformat(pt.processed[-1]) if pt.processed else None
+        for day in pd.bdate_range(pt.start, now.normalize()):
+            d = day.date()
+            if last and d <= last:
+                continue
+            if d == now.date() and now.hour < 16:
+                break
+            end = (day + pd.Timedelta(hours=23)).tz_localize("America/New_York").to_pydatetime()
+            bars = broker.bars(pt.symbols, days=8, end=end)
+            if any((df.index.normalize() == day).any() for df in bars.values()):
+                pt.process_day(d, bars)
+
+    def postest_state(self) -> dict:
+        pt = self.postest
+        if pt is None:
+            return {"status": "waiting", "note": "Starts the next time the market is closed (it replays the last 4 weeks first)."}
+        if not pt.lock.acquire(timeout=0.5):
+            return {**(getattr(self, "_pt_cache", None) or {"status": "running"}), "updating": True}
+        try:
+            self._pt_cache = clean(pt.snapshot())
+        finally:
+            pt.lock.release()
+        return self._pt_cache
 
     def forward_state(self) -> dict:
         if self.forward is None:

@@ -262,6 +262,31 @@ const Desk = (() => {
       renderLab();
     } catch (e) { console.error("lab:", e); }
     try { renderNight(await api("/api/nightly")); } catch (e) { console.error("nightly:", e); }
+    try { renderPos(await api("/api/position-test")); } catch (e) { console.error("position test:", e); }
+  }
+
+  function renderPos(p) {
+    const box = $("pos2v5");
+    if (!box) return;
+    if (!p || p.status !== "running" || !p.days) {
+      $("pos-when").textContent = "";
+      return fill(box, el("p", { class: "muted small" }, (p && p.note) || "Starts the next time the market is closed."));
+    }
+    $("pos-when").textContent = `${p.days} trading days · since ${p.start}` + (p.updating ? " · updating…" : "");
+    const rows = [...p.rows].sort((a, b) => a.positions - b.positions);
+    fill(box,
+      el("table", { class: "grid-table" },
+        el("thead", {}, el("tr", {}, ...["Holds", "Each up to", "Account", "Return", "Trades", "Won", "Worst drop", "Trend"].map((h, i) => el("th", { class: i && i < 7 ? "r" : "" }, h)))),
+        el("tbody", {}, rows.map((r) => el("tr", {},
+          el("td", {}, el("b", {}, `${r.positions} positions`), r.positions === p.leader ? el("span", { class: "muted small" }, " · ahead") : null),
+          el("td", { class: "r num" }, r.size_pct + "%"),
+          el("td", { class: "r num" }, money(r.equity)),
+          el("td", { class: "r num " + tone(r.ret) }, arrow(r.ret) + pct(r.ret)),
+          el("td", { class: "r num" }, String(r.trades)),
+          el("td", { class: "r num" }, r.win_rate == null ? "—" : r.win_rate + "%"),
+          el("td", { class: "r num" }, "−" + r.max_drop + "%"),
+          el("td", {}, r.curve.length > 1 ? spark(r.curve, 96, 26, r.positions === 2 ? "--series-1" : "--series-2") : "—"))))),
+      el("p", { class: "muted small" }, p.note));
   }
 
   // Overnight testing report (written by `python -m ai_trader lab`, run by Task Scheduler).
