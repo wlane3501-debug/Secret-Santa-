@@ -23,9 +23,11 @@ def process_mb() -> float | None:
             pmc = PMC()
             pmc.cb = ctypes.sizeof(PMC)
             k32 = ctypes.WinDLL("kernel32")
-            psapi = ctypes.WinDLL("psapi")
             k32.GetCurrentProcess.restype = wintypes.HANDLE
-            if psapi.GetProcessMemoryInfo(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
+            get = k32.K32GetProcessMemoryInfo  # 64-bit handles need the types spelled out
+            get.argtypes = [wintypes.HANDLE, ctypes.POINTER(PMC), wintypes.DWORD]
+            get.restype = wintypes.BOOL
+            if get(k32.GetCurrentProcess(), ctypes.byref(pmc), pmc.cb):
                 return pmc.WorkingSetSize / 2**20
             return None
         with open("/proc/self/statm") as f:
