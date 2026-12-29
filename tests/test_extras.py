@@ -438,3 +438,25 @@ def test_sentinel_uses_the_ai_diagnosis_when_given_and_caps_it(tmp_path):
             break
         time.sleep(0.02)
     assert a["ai"].startswith("The network") and len(s._ai_used) == 1
+
+
+def test_sentinel_watches_memory(tmp_path):
+    from ai_trader.sentinel import Sentinel
+    from ai_trader import memory
+
+    assert memory.process_mb() and memory.pc_free_mb()
+    s = Sentinel("t", folder=tmp_path)
+    s.mem_cap, s.pc_low_mb = 1.0, 10**9  # any real process is over 1 MB; any PC is under 1 PB free
+    checks = s.check_once()
+    assert not checks["memory (this desk)"]["ok"] and not checks["PC memory free"]["ok"] and s.pc_low
+    kinds = {i["kind"] for i in s.incidents}
+    assert {"too much memory", "PC low on memory"} <= kinds
+    s.check_once()  # still bad: not recorded again
+    assert len([i for i in s.incidents if i["kind"] == "too much memory"]) == 1
+
+
+def test_keepalive_does_not_load_pandas():
+    import subprocess, sys
+    out = subprocess.run([sys.executable, "-c", "import sys, ai_trader.keepalive; print('pandas' in sys.modules)"],
+                         capture_output=True, text=True, check=True).stdout.strip()
+    assert out == "False"

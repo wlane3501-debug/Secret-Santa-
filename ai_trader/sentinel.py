@@ -117,6 +117,10 @@ class Sentinel:
         self._ai_used: list[float] = []
         self.started = time.time()
         self.checks: dict[str, dict] = {}
+        self.mem_cap: float | None = None  # MB; over it, healthy() says restart (set by the desk)
+        self.pc_low_mb = 700.0
+        self.pc_low = False
+        self.mem_mb: float | None = None
         self._stop = threading.Event()
         self._load()
 
@@ -293,6 +297,24 @@ class Sentinel:
                 self.record("low disk", f"Only {free:.1f} GB of disk space left.", source="disk")
         except OSError:
             pass
+        from .memory import pc_free_mb, process_mb
+
+        mine, free = process_mb(), pc_free_mb()
+        if mine is not None:
+            over = bool(self.mem_cap and mine > self.mem_cap)
+            checks["memory (this desk)"] = {"ok": not over, "detail": f"{mine:.0f} MB" + (f" of {self.mem_cap:.0f} MB cap" if self.mem_cap else "")}
+            if over and self.checks.get("memory (this desk)", {}).get("ok", True):
+                self.record("too much memory", f"This desk is using {mine:.0f} MB, over its {self.mem_cap:.0f} MB cap.",
+                            source="memory", extra={"cause": "the desk's memory slowly grew over a long run",
+                                                    "next": "the keep-alive watcher restarts it fresh within a few minutes; trades resume from Alpaca"})
+        if free is not None:
+            self.pc_low = free < self.pc_low_mb
+            checks["PC memory free"] = {"ok": not self.pc_low, "detail": f"{free / 1024:.1f} GB"}
+            if self.pc_low and self.checks.get("PC memory free", {}).get("ok", True):
+                self.record("PC low on memory", f"The PC has only {free:.0f} MB of memory free.", source="memory",
+                            extra={"cause": "other programs (often a game or many browser tabs) are using most of the PC's 8 GB",
+                                   "next": "the desk pauses its optional background work (tests, research) until memory frees up; "
+                                           "closing the game or browser tabs helps"})
         recent = [i for i in self.incidents if now - i.get("last", 0) < 3600]
         n = sum(i.get("count", 1) for i in recent)
         checks["errors last hour"] = {"ok": n < 20, "detail": str(n)}

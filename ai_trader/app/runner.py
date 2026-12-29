@@ -125,6 +125,10 @@ class DeskRunner:
         # The incident watcher: records every crash, freeze, error and restart with its cause.
         name = "demo" if mode == "demo" else ("crypto" if self.cfg.crypto else "stocks")
         self.sentinel = Sentinel(name, ai=None if self.cfg.zero_cost else claude_diagnoser())
+        from ..memory import cap_mb
+
+        # 8 GB PCs: a desk that grows past this is restarted fresh by the keep-alive watcher.
+        self.sentinel.mem_cap = cap_mb(600 if self.cfg.crypto else 1000)
         self.heartbeat = time.time()  # the desk loop touches this every pass (see healthy())
         self.restarts = 0
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
@@ -153,6 +157,10 @@ class DeskRunner:
                 job()
             except Exception:
                 log.exception("forward tournament step failed")
+            finally:
+                import gc
+
+                gc.collect()  # the catch-up reads many days of bars: hand that memory back
 
     def _forward_alpaca(self) -> None:
         """Start (or resume) the real-data forward tournament and catch up on finished sessions."""
@@ -454,6 +462,11 @@ class DeskRunner:
         quiet = time.time() - self.heartbeat
         if quiet > 900:
             return False, f"desk loop has not ticked for {quiet:.0f} s"
+        from ..memory import process_mb
+
+        mine, cap = process_mb(), self.sentinel.mem_cap
+        if mine and cap and mine > cap:
+            return False, f"using {mine:.0f} MB of memory (cap {cap:.0f} MB): restart it fresh"
         return True, "ok"
 
     def _run_alpaca(self) -> None:
@@ -470,7 +483,9 @@ class DeskRunner:
                 log.warning("step failed: %s", e)
                 self.error = f"{type(e).__name__}: {e}"
             try:
-                if self.session.market_open:
+                if self.sentinel.pc_low:
+                    pass  # the PC is short of memory: skip optional background work until it frees up
+                elif self.session.market_open:
                     self._maybe_research()
                 elif time.time() - self._last_catchup > 3600:
                     self._last_catchup = time.time()
