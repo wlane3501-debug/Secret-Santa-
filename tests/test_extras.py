@@ -297,3 +297,144 @@ def test_crowd_watch_parses_public_feeds():
     assert d["stocktwits"][0]["bullish_pct"] == 67 and d["reddit"][0]["change_pct"] == 200
     assert d["on_your_watchlist"] == ["NVDA"] and d["ok"]
     assert CrowdWatch(get=lambda url: None).refresh()["ok"] is False
+
+
+# ---------------------------------------------------------------- keep-alive watcher
+class _FakeProc:
+    def __init__(self, codes):
+        self.codes, self.pid, self.stdout, self.code = list(codes), 1, None, None
+
+    def poll(self):
+        if self.code is None and self.codes:
+            self.code = self.codes.pop(0)
+        return self.code
+
+    def wait(self, *a):
+        while self.poll() is None:
+            pass
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+    kill = terminate
+
+
+def test_keepalive_restarts_after_a_crash_and_stops_on_a_clean_exit(tmp_path):
+    from ai_trader import keepalive
+
+    procs = [_FakeProc([None, 1]), _FakeProc([0])]  # first crashes (code 1), second exits cleanly
+    waits = []
+    code = keepalive.supervise(["app", "--port", "8123"], spawn=lambda: procs.pop(0), checker=lambda p: (True, "ok"),
+                               sleep=waits.append, clock=lambda: 0.0, log=tmp_path / "k.log")
+    assert code == 0 and not procs
+    text = (tmp_path / "k.log").read_text()
+    assert "exit code 1" in text and "restarting in 5 s" in text and "not restarting" in text
+
+
+def test_keepalive_restarts_a_frozen_desk(tmp_path):
+    from ai_trader import keepalive
+
+    t = [0.0]
+
+    def clock():
+        t[0] += 100.0
+        return t[0]
+
+    frozen = _FakeProc([None] * 50)  # never exits by itself
+    code = keepalive.supervise(["app"], spawn=lambda: frozen, checker=lambda p: (False, "desk loop has not ticked"),
+                               sleep=lambda s: None, clock=clock, max_starts=1, log=tmp_path / "k.log")
+    assert code == -15 and "stopped it: desk loop has not ticked" in (tmp_path / "k.log").read_text()
+    assert keepalive.port_of(["app", "--port", "8001"]) == 8001 and keepalive.port_of(["app"]) == 8000
+
+
+def test_desk_loop_recovers_from_a_failure():
+    import threading
+    from ai_trader.app.runner import DeskRunner
+
+    r = DeskRunner.__new__(DeskRunner)
+    r._stop, r.mode, r.restarts, r.error = threading.Event(), "demo", 0, None
+    calls = []
+
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1:
+            raise ConnectionError("no network yet")
+        r._stop.set()
+
+    r._run_demo = flaky
+    r._stop.wait = lambda s: None  # don't actually sleep between retries
+    r._run()
+    assert len(calls) == 2 and r.restarts == 1 and "restarting" in r.error
+
+
+# ---------------------------------------------------------------- sentinel (incident watcher)
+def test_sentinel_records_errors_with_cause_and_place(tmp_path):
+    import logging
+    from ai_trader.sentinel import Sentinel, _Tail
+
+    s = Sentinel("t", folder=tmp_path)
+    h = _Tail(s)
+    lg = logging.getLogger("ai_trader.test_sentinel")
+    lg.addHandler(h)
+    try:
+        lg.warning("fetching bars")
+        try:
+            {}["AAPL"]
+        except KeyError:
+            lg.exception("step failed")
+        try:
+            {}["AAPL"]
+        except KeyError:
+            lg.exception("step failed")  # same problem again: counted, not duplicated
+        lg.error("requests.exceptions.ConnectionError: Max retries exceeded")
+    finally:
+        lg.removeHandler(h)
+    inc = s.state()["incidents"]
+    assert len(inc) == 2
+    bug = next(i for i in inc if "step failed" in i["message"])
+    assert bug["count"] == 2 and "bug" in bug["cause"] and "KeyError" in bug["traceback"]
+    assert bug["last_lines"] and "fetching bars" in bug["last_lines"][0]
+    net = next(i for i in inc if "ConnectionError" in i["message"])
+    assert "internet" in net["cause"]
+    assert len((tmp_path / "incidents-t.jsonl").read_text().splitlines()) == 2
+
+
+def test_sentinel_notices_an_unclean_shutdown_a_frozen_loop_and_keepalive_restarts(tmp_path):
+    import threading, time
+    from ai_trader.sentinel import Sentinel
+
+    (tmp_path / "running-t.json").write_text('{"started": 1, "beat": 1700000000}')
+    (tmp_path / "keepalive.log").write_text(
+        "2026-12-28 21:00:00  desk went down after 12.0 min (exit code 1); last output:\n    Traceback (most recent call last):\n"
+        "    MemoryError\n2026-12-28 21:00:00  restarting in 5 s\n")
+    s = Sentinel("t", folder=tmp_path)
+    s._check_last_run()
+    s._read_keepalive()
+    s._read_keepalive()  # the same line is only recorded once
+    kinds = [i["kind"] for i in s.incidents]
+    assert kinds == ["went down without warning", "restarted by keep-alive"]
+    assert "memory" in s.incidents[1]["cause"]
+    s.heartbeat = lambda: time.time() - 2000
+    dead = threading.Thread(target=lambda: None)
+    dead.start(); dead.join()
+    s.watch_thread("Kalshi bot", dead)
+    checks = s.check_once()
+    assert not checks["desk loop"]["ok"] and not checks["Kalshi bot"]["ok"]
+    assert {"frozen", "thread stopped"} <= {i["kind"] for i in s.incidents}
+    s.shutdown(clean=True)
+    assert not (tmp_path / "running-t.json").exists()
+
+
+def test_sentinel_uses_the_ai_diagnosis_when_given_and_caps_it(tmp_path):
+    import time
+    from ai_trader.sentinel import Sentinel
+
+    s = Sentinel("t", folder=tmp_path, ai=lambda inc: "The network dropped; nothing is at risk.", max_ai_per_day=1)
+    a = s.record("error", "boom one")
+    s.record("error", "boom two")
+    for _ in range(50):
+        if a.get("ai"):
+            break
+        time.sleep(0.02)
+    assert a["ai"].startswith("The network") and len(s._ai_used) == 1

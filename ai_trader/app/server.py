@@ -174,8 +174,18 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
             return FileResponse(STATIC / name, media_type=media_type, headers={"Cache-Control": cache})
         return serve
 
+    async def system(request: Request):
+        return JSONResponse(clean(runner.sentinel.state()))
+
+    async def healthz(request: Request):
+        # no token needed and nothing private: just "is the desk alive?" for the keep-alive watcher
+        ok, why = runner.healthy()
+        return JSONResponse({"ok": ok, "why": why}, status_code=200 if ok else 503)
+
     routes = [
         Route("/", page("index.html")),
+        Route("/healthz", healthz),
+        Route("/api/system", guard(system)),
         Route("/sw.js", page("sw.js", "text/javascript")),  # served from / so it can control the whole app
         Route("/manifest.webmanifest", page("manifest.webmanifest", "application/manifest+json")),
         Route("/api/state", guard(state)),
@@ -226,4 +236,7 @@ def serve(runner: DeskRunner, host: str = "127.0.0.1", port: int = 8000) -> None
     except ImportError:
         print("  (pip install qrcode to show a scannable QR code here)")
     print()
-    uvicorn.run(create_app(runner, token), host=host, port=port, log_level="warning")
+    try:
+        uvicorn.run(create_app(runner, token), host=host, port=port, log_level="warning")
+    finally:
+        runner.sentinel.shutdown(clean=True)  # a normal stop: not an incident next time

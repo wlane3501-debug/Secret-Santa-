@@ -23,6 +23,7 @@
   <script src="/static/academy.js" defer></script>
   <script src="/static/kalshi.js" defer></script>
   <script src="/static/analysts.js" defer></script>
+  <script src="/static/system.js" defer></script>
   <script src="/static/app.js" defer></script>
 </head>
 <body>
@@ -228,6 +229,7 @@
     <section id="tab-activity" class="tab" hidden aria-labelledby="nav-activity">
       <h1>Activity</h1>
       <p class="lead muted">Every trade the desk made, newest first, grouped by day.</p>
+      <div class="card" id="system-watch"><h2>System watch</h2><p class="muted small">Loading…</p></div>
       <div class="perf-tabs feed-filter" id="feed-filter" role="tablist" aria-label="Show">
         <button type="button" role="tab" class="seg on" data-f="all" aria-selected="true">Everything</button>
         <button type="button" role="tab" class="seg" data-f="closed" aria-selected="false">Finished</button>

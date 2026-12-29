@@ -120,14 +120,25 @@ class DeskRunner:
         self.peer = Peer("crypto" if self.cfg.crypto else "stocks", None, None)  # set by the CLI
         self.academy = Academy()
         self.kalshi = None  # the Kalshi paper bot, when the CLI turns it on (--kalshi)
+        from ..sentinel import Sentinel, claude_diagnoser
+
+        # The incident watcher: records every crash, freeze, error and restart with its cause.
+        name = "demo" if mode == "demo" else ("crypto" if self.cfg.crypto else "stocks")
+        self.sentinel = Sentinel(name, ai=None if self.cfg.zero_cost else claude_diagnoser())
+        self.heartbeat = time.time()  # the desk loop touches this every pass (see healthy())
+        self.restarts = 0
         self.thread = threading.Thread(target=self._run, daemon=True, name="desk")
         threading.Thread(target=self._forward_worker, daemon=True, name="forward").start()
 
     # -- lifecycle --------------------------------------------------------
     def start(self) -> "DeskRunner":
+        self.sentinel.heartbeat = lambda: self.heartbeat
+        self.sentinel.start()
         self.thread.start()
+        self.sentinel.watch_thread("desk loop thread", self.thread)
         if self.kalshi is not None:
             self.kalshi.start()
+            self.sentinel.watch_thread("Kalshi bot", self.kalshi.thread)
         self.refresh_intel()
         return self
 
@@ -419,16 +430,37 @@ class DeskRunner:
         self._stop.set()
 
     def _run(self) -> None:
-        try:
-            self._run_demo() if self.mode == "demo" else self._run_alpaca()
-        except Exception as e:  # surface to the app instead of dying silently
-            log.exception("desk thread crashed")
-            self.error = f"{type(e).__name__}: {e}"
+        """Run the desk forever: if anything breaks (a network outage at start-up, a bad bar, a bug),
+        log it, wait a little longer each time (10 s up to 5 min) and start the loop again."""
+        wait = 10.0
+        while not self._stop.is_set():
+            started = time.time()
+            try:
+                self._run_demo() if self.mode == "demo" else self._run_alpaca()
+                return  # asked to stop
+            except Exception as e:  # surface to the app and recover instead of dying
+                log.exception("desk loop failed; restarting it in %.0f s", wait)
+                self.error = f"{type(e).__name__}: {e} (restarting in {wait:.0f} s)"
+                self.restarts += 1
+            if time.time() - started > 1800:
+                wait = 10.0  # it ran fine for a while: this is a new problem, retry quickly
+            self._stop.wait(wait)
+            wait = min(300.0, wait * 2)
+
+    def healthy(self) -> tuple[bool, str]:
+        """For the keep-alive watcher: is the desk loop alive and still ticking?"""
+        if not self.thread.is_alive():
+            return False, "desk thread is not running"
+        quiet = time.time() - self.heartbeat
+        if quiet > 900:
+            return False, f"desk loop has not ticked for {quiet:.0f} s"
+        return True, "ok"
 
     def _run_alpaca(self) -> None:
         with self.lock:
             self.session.warm_start()
         while not self._stop.is_set():
+            self.heartbeat = time.time()
             try:
                 with self.lock:
                     if self.session.step():
@@ -437,11 +469,14 @@ class DeskRunner:
             except Exception as e:  # network blips shouldn't kill the desk
                 log.warning("step failed: %s", e)
                 self.error = f"{type(e).__name__}: {e}"
-            if self.session.market_open:
-                self._maybe_research()
-            elif time.time() - self._last_catchup > 3600:
-                self._last_catchup = time.time()
-                self._forward_q.put(self._forward_alpaca)
+            try:
+                if self.session.market_open:
+                    self._maybe_research()
+                elif time.time() - self._last_catchup > 3600:
+                    self._last_catchup = time.time()
+                    self._forward_q.put(self._forward_alpaca)
+            except Exception as e:
+                log.warning("research/catch-up step failed: %s", e)
             self._stop.wait(20 if self.session.market_open else 60)
 
     def _maybe_research(self) -> None:
@@ -471,6 +506,7 @@ class DeskRunner:
         start, chunk, history = pd.Timestamp("2026-01-05"), 0, {}
         prices = {s: 50 + 30 * i for i, s in enumerate(self.symbols)}
         while not self._stop.is_set():
+            self.heartbeat = time.time()
             data = {}
             for i, s in enumerate(self.symbols):
                 new = synthetic_market(days=10, seed=1000 * chunk + i, start=str(start.date()),

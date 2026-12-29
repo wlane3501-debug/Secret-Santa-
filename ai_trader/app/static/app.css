@@ -1015,3 +1015,10 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .analyst-card h2 { margin: 6px 0 4px; }
 .analyst-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 18px; }
 @media (max-width: 700px) { .analyst-cols { grid-template-columns: 1fr; } }
+
+/* System watch (Activity tab) */
+.sys-checks { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.sys-list { list-style: none; padding: 0; margin: 0; }
+.sys-inc { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding: 10px 0; }
+.sys-inc p { margin: 4px 0; }
+.sys-pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; padding: 8px; border-radius: 6px; background: rgba(0,0,0,.25); }
