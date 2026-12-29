@@ -32,6 +32,8 @@ import numpy as np
 import pandas as pd
 
 from .features import compute_features
+from . import swing_crypto as SW
+from .swing_crypto import SWING
 
 log = logging.getLogger(__name__)
 
@@ -329,6 +331,8 @@ def signal_for(m: Market, recipe: dict) -> np.ndarray:
 
 def simulate(m: Market, recipe: dict) -> tuple[np.ndarray, np.ndarray]:
     """Returns (R per trade after costs, entry day per trade)."""
+    if hasattr(m, "simulate"):  # the hourly crypto market has its own simulator
+        return m.simulate(recipe)
     sig = signal_for(m, recipe)
     stop_atr, rr, hold = recipe.get("stop_atr", 1.5), recipe.get("rr", 2.0), int(recipe.get("hold", 24))
     start, stop_before = int(recipe.get("start", 6)), int(recipe.get("stop_before", 6))
@@ -426,8 +430,8 @@ CLASSROOMS = [
     ("risk", "Risk Engineers", "Keep the entry, perfect the stop, target and timing", "stocks",
      list(CATALOG), "exits"),
     ("free", "Free Thinkers", "Mix anything that works", "stocks", list(CATALOG), "all"),
-    ("crypto", "Crypto Night Owls", "Long-only crypto around the clock, fees included", "crypto",
-     [k for k in CATALOG if k not in ("gap_go", "gap_fade")], "all"),
+    ("crypto_swing", "Crypto Night Owls", "Hourly charts, trades lasting hours to days, cash when a coin is falling",
+     "crypto_swing", list(SWING), "all"),
 ]
 
 STUDENTS_PER_CLASS = 12
@@ -528,6 +532,11 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
     rng = random.Random(seed)
     exits_only = mode == "exits"
     wide = WIDE.get(m.name, 1.0)
+    swing = m.name == "crypto_swing"
+    new_recipe = (lambda: SW.random_recipe(rng, pool)) if swing else (lambda: random_recipe(rng, pool, wide))
+    tweak = (lambda r: SW.mutate(rng, r, pool)) if swing else (lambda r: mutate(rng, r, pool, exits_only, wide))
+    mix = SW.crossover if swing else crossover
+    say = SW.describe if swing else describe
     saved = state.get(key, {})
     if saved.get("wide", 1.0) != wide:  # the recipe space changed: start a fresh class
         saved = {}
@@ -537,7 +546,7 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         ranked = sorted(((fitness(evaluate(m, {"signals": [k], **DEFAULT_EXIT})["study"]), k) for k in pool), reverse=True)
         students = [{"recipe": {"signals": [k], "need": 1, **DEFAULT_EXIT}} for _, k in ranked[:STUDENTS_PER_CLASS]]
     while len(students) < STUDENTS_PER_CLASS:
-        students.append({"recipe": random_recipe(rng, pool, wide)})
+        students.append({"recipe": new_recipe()})
     if m.name == "crypto":  # long only: keep the recipes honest about it
         for s_ in students:
             s_["recipe"]["side"] = "long"
@@ -562,8 +571,8 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         rng.shuffle(spare)
         while len(keep) + len(kids) < STUDENTS_PER_CLASS:
             a, b = rng.sample(keep, 2)
-            child = mutate(rng, crossover(rng, a["recipe"], b["recipe"]) if not exits_only and rng.random() < 0.5
-                           else a["recipe"], pool, exits_only, wide)
+            child = tweak(mix(rng, a["recipe"], b["recipe"]) if not exits_only and rng.random() < 0.5
+                          else a["recipe"])
             if exits_only:
                 child["signals"] = a["recipe"]["signals"]
             if m.name == "crypto":
@@ -573,10 +582,10 @@ def run_class(m: Market, key: str, name: str, pool: list[str], mode: str, state:
         students = keep + kids
     for s in students:
         s["exam"] = evaluate(m, s["recipe"])["exam"]  # the Master Scorer's view; students never see it
-        s["describe"] = describe(s["recipe"])
+        s["describe"] = say(s["recipe"])
     state[key] = {"students": [{k: s[k] for k in ("name", "recipe") if k in s} for s in students],
                   "generation": gen0 + generations, "history": history[-60:], "wide": wide}
-    return {"key": key, "name": name, "market": m.name, "generation": gen0 + generations,
+    return {"key": key, "name": name, "market": getattr(m, "label", m.name), "generation": gen0 + generations,
             "history": history[-60:], "students": [
                 {"name": s["name"], "describe": s["describe"], "recipe": s["recipe"], "study": s["study"],
                  "exam": s["exam"], "fit": round(s["fit"], 2), "teacher": s.get("teacher")} for s in students]}
@@ -666,6 +675,11 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
     try:
         data = data or load_markets()
         markets = {k: Market(k, v) for k, v in data.items() if v}
+        if data.get("crypto"):
+            try:
+                markets["crypto_swing"] = SW.SwingMarket(data["crypto"])
+            except ValueError as e:
+                log.warning("hourly crypto: %s", e)
     except Exception as e:
         report.update(status="error", error=f"could not load prices: {e}")
         _write(report)
@@ -678,6 +692,14 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
     _write(report)
     methods = []
     for mk, m in markets.items():
+        if mk == "crypto_swing":
+            for key, (name, what) in SWING.items():
+                recipe = dict(SW.DEFAULT, signals=[key], need=1)
+                ev = evaluate(m, recipe)
+                methods.append({"id": f"crypto:hourly_{key}", "name": name + " (hourly)", "what": SW.describe(recipe),
+                                "family": "hourly", "market": "crypto", "by": "Methods classroom (hourly crypto)",
+                                "study": ev["study"], "exam": ev["exam"], "recipe": recipe})
+            continue
         for key, (name, what, _, family) in CATALOG.items():
             if mk == "crypto" and key in ("gap_go", "gap_fade"):
                 continue
@@ -810,6 +832,8 @@ def run_locker(markets: dict[str, "Market"], board: list[dict], folder: Path | N
         locker = {}
     out = {}
     for mk, m in markets.items():
+        if mk == "crypto_swing":
+            continue  # its methods compete in the crypto locker
         L = locker.setdefault(mk, {"champions": [], "history": []})
         today = str(pd.Timestamp(m.last_day).date())
         champs = L["champions"]
@@ -838,7 +862,8 @@ def run_locker(markets: dict[str, "Market"], board: list[dict], folder: Path | N
             else:
                 bench.append({"name": entry["name"], "by": e["by"], "grade": e["grade"], "exam": entry["exam_at_entry"]})
         for c in champs:
-            c["daily"] = daily_r(m, c["recipe"])
+            on = markets.get("crypto_swing", m) if c["recipe"].get("swing") else m
+            c["daily"] = daily_r(on, c["recipe"])
         all_days = sorted({d for c in champs for d in c["daily"]} | {str(pd.Timestamp(x).date()) for x in np.unique(m.day)})
         # season days: at least two champions were already in the locker (each duels only after moving in)
         season = [d for d in all_days if sum(1 for c in champs if d > c["entered"]) >= 2]

@@ -26,7 +26,7 @@ window.Academy = (() => {
     if (r.status === "error") return el("p", { class: "error" }, r.error);
     if (r.status === "stopped") return el("p", { class: "muted" }, "The last session stopped before it finished. Start a new one.");
     const mk = r.markets || {};
-    const per = Object.entries(mk).map(([k, m]) => `${k}: ${m.symbols} ${k === "crypto" ? "pairs" : "stocks"}, study ${m.from} → ${m.exam_from}, exam ${m.exam_from} → ${m.to}`);
+    const per = Object.entries(mk).map(([k, m]) => `${k === "crypto_swing" ? "crypto (hourly)" : k}: ${m.symbols} ${k === "stocks" ? "stocks" : "pairs"}, study ${m.from} → ${m.exam_from}, exam ${m.exam_from} → ${m.to}`);
     return el("div", {},
       r.status === "running" ? el("p", { class: "ac-live" }, el("span", { class: "dot live" }), "In session: ", el("b", {}, r.step)) :
         el("p", { class: "muted small" }, `Last session finished ${String(r.finished || "").replace("T", " ")} (${r.minutes} min).`),

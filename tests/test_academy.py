@@ -64,7 +64,7 @@ def test_session_runs_classrooms_and_remembers_students(tmp_academy):
     rep = A.run_academy(data, generations=2, seed=1)
     assert rep["status"] == "done"
     names = [c["key"] for c in rep["classrooms"]]
-    assert names == [k for k, *_ in A.CLASSROOMS if k != "crypto"]          # no crypto data: its class skips
+    assert names == [k for k, *_ in A.CLASSROOMS if k != "crypto_swing"]  # no crypto data: its class skips
     assert all(len(c["students"]) == A.STUDENTS_PER_CLASS for c in rep["classrooms"])
     assert rep["leaderboard"][0]["rank"] == 1 and len(rep["methods"]) == len(A.CATALOG)
     rep2 = A.run_academy(data, generations=2, seed=2)
@@ -203,3 +203,47 @@ def test_locker_refuses_weak_methods():
     good = {"recipe": {}, "grade": "B", "exam": {"trades": 60, "avg_r": 0.1, "t": 1.2}}
     assert qualifies(good)
     assert not qualifies({**good, "grade": "D"}) and not qualifies({**good, "exam": {"trades": 10, "avg_r": 0.5, "t": 3}})
+
+
+def crypto_market(n_sym=3, days=50, seed=0, drift=0.0):
+    rng = np.random.default_rng(seed)
+    out = {}
+    idx = pd.date_range("2026-08-01", periods=days * 288, freq="5min")
+    for s in range(n_sym):
+        c = 100 * np.exp(np.cumsum(rng.normal(drift, 0.002, len(idx))))
+        o = np.r_[c[0], c[:-1]]
+        out[f"C{s}/USD"] = pd.DataFrame({"open": o, "high": np.maximum(o, c) * 1.001, "low": np.minimum(o, c) * 0.999,
+                                         "close": c, "volume": rng.integers(100, 1000, len(c)).astype(float)}, index=idx)
+    return out
+
+
+def test_hourly_crypto_methods_run_and_cost_little_next_to_their_risk():
+    from ai_trader import swing_crypto as SW
+    m = SW.SwingMarket(crypto_market())
+    assert m.n_symbols == 3 and m.n < 3 * 50 * 24 + 10  # hourly bars
+    for key in SW.SWING:
+        r, d = m.simulate(dict(SW.DEFAULT, signals=[key], need=1))
+        assert np.isfinite(r).all() and len(r) == len(d)
+    r, _ = m.simulate(dict(SW.DEFAULT, signals=["breakout_24h"], need=1, trend_filter=False))
+    assert len(r) > 10
+    # with a 3-ATR hourly stop the fee is a small part of each trade (5-minute crypto paid ~0.3R)
+    fee_r = SW.COST_SIDE * 2 / (3.0 * float(np.median(m.atr[m.atr > 0] / m.c[m.atr > 0])))
+    assert fee_r < 0.15
+
+
+def test_stay_out_when_falling_keeps_a_crashing_coin_in_cash():
+    from ai_trader import swing_crypto as SW
+    m = SW.SwingMarket(crypto_market(2, 50, 1, drift=-0.00015))  # falls hard all the way
+    with_filter, _ = m.simulate(dict(SW.DEFAULT, signals=["breakout_24h"], need=1))
+    without, _ = m.simulate(dict(SW.DEFAULT, signals=["breakout_24h"], need=1, trend_filter=False))
+    assert len(with_filter) < len(without) / 3
+
+
+def test_academy_runs_the_hourly_crypto_class(tmp_academy):
+    rep = A.run_academy({"crypto": crypto_market(3, 50, 2)}, generations=2, seed=1)
+    assert rep["status"] == "done"
+    c = next(c for c in rep["classrooms"] if c["key"] == "crypto_swing")
+    assert c["market"] == "crypto" and all(s["recipe"].get("swing") for s in c["students"])
+    assert "hourly chart" in c["students"][0]["describe"]
+    assert any(m["id"].startswith("crypto:hourly_") for m in rep["methods"])
+    assert "crypto" in rep.get("locker", {})
