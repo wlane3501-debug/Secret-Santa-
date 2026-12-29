@@ -303,3 +303,125 @@ def test_restart_closes_its_own_leftovers_but_not_other_holdings(tmp_path):
     assert all(sym != "QQQ" and sym not in ("S01", "S02") for sym, _ in broker.orders)
     assert "LEFTOVER CLOSED" in "".join(p.read_text() for p in tmp_path.glob("*.jsonl"))
     assert s._own_open_positions() == {}  # closed: a later restart won't touch S00 again
+
+
+class ClockBroker(FakeBroker):
+    """A broker with a market clock and order book, like Alpaca's."""
+
+    def __init__(self, data, minutes_left, held=None, reject=(), working=()):
+        super().__init__(data, held, reject)
+        self.minutes_left, self.working, self.fail_clock = minutes_left, set(working), False
+
+    def clock(self):
+        if self.fail_clock:
+            raise RuntimeError("clock timeout")
+        return {"is_open": True, "next_close": pd.Timestamp.now(tz="UTC") + pd.Timedelta(minutes=self.minutes_left)}
+
+    def open_orders(self):
+        return set(self.working)
+
+    def last_equity(self):
+        return 100_000.0
+
+
+def test_closing_bell_closes_everything_even_without_bars(tmp_path):
+    """The real close is 5 minutes away and no new bar has arrived: the desk still goes flat."""
+    data = market(3)
+    br = ClockBroker(data, minutes_left=60)
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    sess.warm_start()
+    # the desk owns two positions (in its books and at the broker)
+    from ai_trader.portfolio import Position
+    for s, q in (("S00", 10), ("S01", -5)):
+        sess.desk.portfolio.open(Position(s, q, 20.0, 19.0, 22.0, 1.0, pd.Timestamp("2026-12-24 12:00"), 0.0, 20.0, {}, False), 20.0, 0.0, 0.0)
+        sess.desk.portfolio.marks[s] = 20.0
+        br.held[s] = q
+        sess.ordered.add(s)
+    sess.desk.pending_entries["S02"] = object()  # an entry decided a moment ago
+    br.bars = lambda *a, **k: {}  # no bars at all near the close (IEX gap)
+    br.minutes_left = 5
+    assert sess.step()
+    assert br.held == {} and not sess.desk.portfolio.all_positions() and not sess.desk.pending_entries
+    assert sess.closing and sess.desk.closing
+    events = [json.loads(l)["event"] for p in tmp_path.glob("*.jsonl") for l in p.read_text().splitlines()]
+    assert "CLOSING BELL" in events
+
+
+def test_closing_bell_retries_a_rejected_close_and_waits_for_working_orders(tmp_path):
+    data = market(2)
+    br = ClockBroker(data, minutes_left=4, held={"S00": 10}, reject={"S00"})
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    sess.leftovers = {}
+    sess.ordered.add("S00")
+    br.bars = lambda *a, **k: {}
+    sess.step()
+    assert br.held == {"S00": 10} and sess.order_errors  # rejected the first time
+    br.reject.clear()
+    br.working = {"S00"}
+    sess.step()
+    assert br.held == {"S00": 10}  # an order is still working: don't send a second one
+    br.working.clear()
+    sess.step()
+    assert br.held == {}  # sent again on the next poll, and flat
+
+
+def test_early_close_is_read_every_poll_so_one_failed_read_cannot_hide_it(tmp_path):
+    data = market(1)
+    br = ClockBroker(data, minutes_left=200)
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    close = pd.Timestamp("2026-12-24 13:00", tz="America/New_York").tz_convert("UTC")
+    br.clock = lambda: {"is_open": True, "next_close": close}
+    sess._read_clock()
+    assert AlpacaBroker.bars_until(sess.next_close) == 42  # 9:30 to 1 PM
+    sess.session_bars = AlpacaBroker.bars_until(sess.next_close)
+    assert sess.session_bars == 42
+
+
+def test_pending_entries_count_toward_the_position_limit():
+    """Five stocks signalling on the same bar must not all be approved when the limit is 2."""
+    from ai_trader.orchestrator import Desk
+    cfg = TraderConfig()
+    cfg.risk.max_open_positions = 2
+    desk = Desk(cfg)
+    data = market(8)
+    for s, df in data.items():
+        for _, row in compute_features(df, cfg.strategy.opening_range_bars).iterrows():
+            desk.on_bar(s, row)
+            assert len(desk.portfolio.all_positions()) + len(desk.pending_entries) <= 2
+
+
+def test_a_holding_that_appears_after_start_is_left_alone(tmp_path):
+    data = market(2)
+    br = ClockBroker(data, minutes_left=200)
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    sess.warm_start()
+    br.held["S01"] = 7  # bought by hand after the desk started
+    sess.reconcile()
+    assert br.held["S01"] == 7 and "S01" in sess.hands_off
+
+
+def test_restart_counts_a_sent_order_as_the_desks_own(tmp_path):
+    """The exit was journaled but the broker rejected it; or the entry was sent just before a
+    restart. Either way the position is the desk's: it's closed as a leftover, not ignored."""
+    jd = tmp_path / "journal"
+    jd.mkdir()
+    day = pd.Timestamp.now(tz="America/New_York").strftime("%Y-%m-%d")
+    rows = [{"symbol": "S00", "event": "ORDER SENT", "qty": 10},
+            {"symbol": "S00", "event": "ENTRY", "qty": 10}, {"symbol": "S00", "event": "EXIT"},
+            {"symbol": "S01", "event": "ORDER SENT", "qty": -4}]
+    (jd / f"{day}.jsonl").write_text("\n".join(json.dumps(r) for r in rows))
+    data = market(3)
+    br = ClockBroker(data, minutes_left=200, held={"S00": 10, "S01": -4})
+    sess = LiveSession(list(data), broker=br, journal_dir=jd)
+    sess.warm_start()
+    assert sess.leftovers == {"S00": 10, "S01": -4} and not sess.hands_off
+
+
+def test_warm_start_takes_todays_risk_limits_from_the_account(tmp_path):
+    data = market(2)
+    br = ClockBroker(data, minutes_left=200)
+    br.last_equity = lambda: 103_000.0  # down 2.9% today already
+    sess = LiveSession(list(data), broker=br, journal_dir=tmp_path)
+    sess.warm_start()
+    r = sess.desk.risk
+    assert r.day_start_equity == 103_000.0 and r.halted_for_day  # past the daily loss limit

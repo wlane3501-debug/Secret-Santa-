@@ -388,10 +388,20 @@ def evaluate(m: Market, recipe: dict) -> dict:
     return {"study": stats(study), "exam": stats(exam)}
 
 
+MIN_STUDY_TRADES = 20
+
+
 def fitness(st: dict) -> float:
-    """What students optimise on the study months: a t-score that needs a real sample."""
+    """What students optimise on the study months: a t-score that needs a real sample.
+
+    A t-score from 2-4 trades can be enormous by luck (one class scored 117 on 2 trades), and the
+    class then breeds recipes that almost never trade. Below 20 study trades a recipe always ranks
+    under any that trades enough; the t-score also counts only in proportion to the sample up to
+    60 trades."""
     n = st["trades"]
-    return st["t"] - (2.0 if n < 30 else 0.0) - (1.0 if n < 60 else 0.0)
+    if n < MIN_STUDY_TRADES:
+        return -10.0 + n / MIN_STUDY_TRADES  # more trades is still better, but never good enough
+    return st["t"] * min(1.0, n / 60) - (0.5 if n < 40 else 0.0)
 
 
 # ---------------------------------------------------------------------------------------------
@@ -674,9 +684,10 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
             exit_ = {**DEFAULT_EXIT, "stop_atr": DEFAULT_EXIT["stop_atr"] * WIDE.get(mk, 1.0)}
             if mk == "crypto":
                 exit_["hold"] = 999  # wider stops need time: hold until the target, stop or day's end
-            ev = evaluate(m, {"signals": [key], "need": 1, **exit_})
+            recipe = {"signals": [key], "need": 1, **exit_}
+            ev = evaluate(m, recipe)
             methods.append({"id": f"{mk}:{key}", "name": name, "what": what, "family": family, "market": mk,
-                            "by": "Methods classroom", "study": ev["study"], "exam": ev["exam"]})
+                            "by": "Methods classroom", "study": ev["study"], "exam": ev["exam"], "recipe": recipe})
     report["methods"] = methods
     from .scorecard import score as score_watchlist
 
@@ -708,10 +719,180 @@ def run_academy(data: dict[str, dict] | None = None, generations: int = 25, seed
     report["leaderboard"] = board
     report["recommended"] = [e["id"] for e in board if e["verdict"] == "Use"]
     report["promising"] = [e["id"] for e in board if e["grade"] == "B"]
+    report["step"] = "Champion Locker: head-to-head duels"
+    _write(report)
+    try:
+        report["locker"] = run_locker(markets, board)
+    except Exception as e:  # the locker must never spoil the rest of the report
+        log.exception("champion locker failed")
+        report["locker_error"] = f"{type(e).__name__}: {e}"
     report.update(status="done", step="done", finished=datetime.now().isoformat(timespec="seconds"),
                   minutes=round((time.time() - t0) / 60, 1))
     _write(report)
     return report
+
+
+# ---------------------------------------------------------------------------------------------
+# Champion Locker: the best methods move in and go head to head on days none of them were picked on
+# ---------------------------------------------------------------------------------------------
+
+LOCKER_SIZE = 6        # champions per market
+WARMUP_DAYS = 15       # the opening round: the latest sessions (already part of the exam, so only a warm-up)
+K = 16.0               # rating change per duel
+
+
+def _recipe_key(recipe: dict) -> str:
+    return json.dumps(recipe, sort_keys=True, default=str)
+
+
+def qualifies(e: dict) -> bool:
+    """Good enough to enter: graded A, B or C on the exam with a real sample and a positive edge."""
+    x = e["exam"]
+    return (e.get("recipe") is not None and e.get("grade") in ("A", "B", "C") and x["trades"] >= 40
+            and x["avg_r"] > 0 and x["t"] >= 0.5)
+
+
+def daily_r(m: Market, recipe: dict) -> dict[str, float]:
+    """A method's result per session, in R (0 on days it didn't trade)."""
+    r, d = simulate(m, recipe)
+    out: dict[str, float] = {}
+    for x, day in zip(r, d):
+        k = str(pd.Timestamp(day).date())
+        out[k] = out.get(k, 0.0) + float(x)
+    return out
+
+
+def duel_table(champs: list[dict], days: list[str]) -> tuple[dict[str, float], dict[str, list[int]], list[dict]]:
+    """Round-robin, one duel per pair per day (higher R that day wins; equal is a draw; a day
+    neither traded is skipped). Ratings start at 1500 and move K x (result - expected)."""
+    rating = {c["id"]: 1500.0 for c in champs}
+    record = {c["id"]: [0, 0, 0] for c in champs}  # won, lost, drawn
+    last: list[dict] = []
+    for day in days:
+        today = []
+        for i, a in enumerate(champs):
+            for b in champs[i + 1:]:
+                ra, rb = a["daily"].get(day, 0.0), b["daily"].get(day, 0.0)
+                if day not in a["daily"] and day not in b["daily"]:
+                    continue
+                sa = 0.5 if abs(ra - rb) < 1e-9 else (1.0 if ra > rb else 0.0)
+                ea = 1 / (1 + 10 ** ((rating[b["id"]] - rating[a["id"]]) / 400))
+                rating[a["id"]] += K * (sa - ea)
+                rating[b["id"]] -= K * (sa - ea)
+                if sa == 0.5:
+                    record[a["id"]][2] += 1
+                    record[b["id"]][2] += 1
+                else:
+                    w, l_ = (a, b) if sa == 1.0 else (b, a)
+                    record[w["id"]][0] += 1
+                    record[l_["id"]][1] += 1
+                today.append({"day": day, "a": a["name"], "b": b["name"], "a_r": round(ra, 2), "b_r": round(rb, 2),
+                              "winner": None if sa == 0.5 else (a["name"] if sa == 1.0 else b["name"])})
+        if today:
+            last = today
+    return rating, record, last
+
+
+def run_locker(markets: dict[str, "Market"], board: list[dict], folder: Path | None = None) -> dict:
+    """Admit qualifying methods, score every champion on every session, and run the duels.
+
+    * The season counts only sessions AFTER a champion moved in: nobody was picked on those days.
+    * The warm-up round replays the latest sessions for everyone (they were part of the exam
+      that picked them, so it's a preview, not proof).
+    * When the locker is full, a better newcomer replaces the lowest-rated champion only once that
+      champion has had 10 season days and is not making money; otherwise the newcomer waits on the bench.
+    """
+    folder = folder or ACADEMY_DIR
+    path = folder / "locker.json"
+    try:
+        locker = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        locker = {}
+    out = {}
+    for mk, m in markets.items():
+        L = locker.setdefault(mk, {"champions": [], "history": []})
+        today = str(pd.Timestamp(m.last_day).date())
+        champs = L["champions"]
+        have = {_recipe_key(c["recipe"]) for c in champs}
+        bench, events = [], []
+        for e in sorted((e for e in board if e["market"] == mk and qualifies(e)), key=lambda e: -e["score"]):
+            sig = _recipe_key(e["recipe"])
+            if sig in have:
+                continue
+            entry = {"id": e["id"], "name": e["name"].replace("'s method", ""), "what": e["what"], "by": e["by"],
+                     "recipe": e["recipe"], "entered": today, "grade_at_entry": e["grade"],
+                     "exam_at_entry": {k: e["exam"][k] for k in ("trades", "win_rate", "avg_r", "t", "pf")}}
+            if len(champs) < LOCKER_SIZE:
+                champs.append(entry)
+                have.add(sig)
+                events.append(f"{entry['name']} ({e['by']}) moved into the locker")
+                continue
+            ratings = L.get("ratings", {})
+            weak = sorted(champs, key=lambda c: ratings.get(c["id"], 1500.0))
+            out_ = next((c for c in weak if c.get("season_days", 0) >= 10 and c.get("season_r", 0.0) <= 0), None)
+            if out_:
+                champs.remove(out_)
+                champs.append(entry)
+                have.add(sig)
+                events.append(f"{entry['name']} replaced {out_['name']}, who lost money over {out_['season_days']} season days")
+            else:
+                bench.append({"name": entry["name"], "by": e["by"], "grade": e["grade"], "exam": entry["exam_at_entry"]})
+        for c in champs:
+            c["daily"] = daily_r(m, c["recipe"])
+        all_days = sorted({d for c in champs for d in c["daily"]} | {str(pd.Timestamp(x).date()) for x in np.unique(m.day)})
+        # season days: at least two champions were already in the locker (each duels only after moving in)
+        season = [d for d in all_days if sum(1 for c in champs if d > c["entered"]) >= 2]
+
+        def pairs_on(days):
+            rating = {c["id"]: 1500.0 for c in champs}
+            record = {c["id"]: [0, 0, 0] for c in champs}
+            last = []
+            for d in days:
+                sub = [c for c in champs if d > c["entered"]]
+                r_, rec, l_ = duel_table(sub, [d])
+                for c in sub:  # carry the running rating across days
+                    rating[c["id"]] += r_[c["id"]] - 1500.0
+                    for j in range(3):
+                        record[c["id"]][j] += rec[c["id"]][j]
+                if l_:
+                    last = l_
+            return rating, record, last
+        s_rating, s_record, s_last = pairs_on(season)
+        warm = all_days[-WARMUP_DAYS:]
+        w_rating, w_record, w_last = duel_table(champs, warm)
+        rows = []
+        for c in champs:
+            sd = [d for d in all_days if d > c["entered"]]
+            sr = [c["daily"].get(d, 0.0) for d in sd]
+            c["season_days"], c["season_r"] = len(sd), round(sum(sr), 2)
+            wr = [c["daily"].get(d, 0.0) for d in warm]
+            rows.append({"id": c["id"], "name": c["name"], "what": c["what"], "by": c["by"], "entered": c["entered"],
+                         "grade_at_entry": c["grade_at_entry"], "exam_at_entry": c["exam_at_entry"],
+                         "season": {"days": len(sd), "total_r": round(sum(sr), 2),
+                                    "winning_days": sum(1 for x in sr if x > 0), "losing_days": sum(1 for x in sr if x < 0),
+                                    "rating": round(s_rating[c["id"]]), "record": s_record[c["id"]]},
+                         "warmup": {"days": len(warm), "total_r": round(sum(wr), 2),
+                                    "winning_days": sum(1 for x in wr if x > 0), "losing_days": sum(1 for x in wr if x < 0),
+                                    "rating": round(w_rating[c["id"]]), "record": w_record[c["id"]],
+                                    "curve": [round(float(v), 2) for v in np.cumsum(wr)]}})
+        real_season = any(r["season"]["days"] >= 5 for r in rows) and len(season) >= 5
+        key = (lambda r: (-r["season"]["rating"], -r["season"]["total_r"])) if real_season else \
+              (lambda r: (-r["warmup"]["rating"], -r["warmup"]["total_r"]))
+        rows.sort(key=key)
+        L["ratings"] = {r["id"]: r["season"]["rating"] for r in rows}
+        L["history"] = (L.get("history", []) + [{"date": today, "events": events}] if events else L.get("history", []))[-30:]
+        for c in champs:
+            c.pop("daily", None)
+        out[mk] = {"champions": rows, "bench": bench[:5], "title_holder": rows[0]["name"] if rows else None,
+                   "ranked_by": "season" if real_season else "warm-up", "season_days": len(season),
+                   "last_duels": (s_last if real_season else w_last)[:15], "events": L["history"][-8:][::-1],
+                   "note": "Champions duel every session: the higher R that day wins. The season counts only days "
+                           "after a champion moved in, so nobody was picked on those days."}
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(locker, default=str), encoding="utf-8")
+    os.replace(tmp, path)
+    return out
 
 
 def latest() -> dict:

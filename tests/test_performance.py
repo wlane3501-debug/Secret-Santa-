@@ -52,3 +52,14 @@ def test_performance_endpoint_in_demo(tmp_path):
     assert c.get("/api/performance").status_code == 401
     body = c.get("/api/performance", headers={"Authorization": "Bearer tok"}).json()
     assert set(body["periods"]) == {"day", "week", "month"} and body["source"] == "simulated demo trades"
+
+
+def test_a_trade_that_began_before_the_window_is_not_a_phantom():
+    from ai_trader.performance import closes_from_fills
+    fills = [{"symbol": "A", "qty": -10, "price": 110, "time": "2026-12-01T15:00:00Z"},  # closes a buy from before
+             {"symbol": "A", "qty": 10, "price": 100, "time": "2026-12-02T15:00:00Z"},
+             {"symbol": "A", "qty": -10, "price": 101, "time": "2026-12-02T16:00:00Z"},
+             {"symbol": "A", "qty": 10, "price": 100, "time": "2026-12-03T15:00:00Z"},
+             {"symbol": "A", "qty": -10, "price": 101, "time": "2026-12-03T16:00:00Z"}]
+    out = closes_from_fills(fills, {"A": 10})
+    assert [round(c["pnl"], 2) for c in out] == [10.0, 10.0]

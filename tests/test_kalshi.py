@@ -258,3 +258,26 @@ def test_btc15_report_stops_betting_when_market_is_more_accurate():
     assert bot._btc15_report_locked()["trusted"]
     bot.windows = bot.windows[:10]
     assert bot._btc15_report_locked()["warming_up"]
+
+
+def test_bets_spread_across_categories(tmp_path):
+    bot = KalshiBot(root=tmp_path, api=FakeAPI(), prices=FakePrices(), clock=lambda: NOW)
+    opps = [{"kind": "crypto", "category": "Crypto", "event": f"C{i}", "ticker": f"C{i}", "title": "c", "side": "no",
+             "price": 0.5, "fair": 0.7, "edge": 0.15, "available": 100, "close": NOW + 86400, "why": ""} for i in range(10)]
+    opps += [{"kind": "calibration", "category": "Climate and Weather", "event": f"W{i}", "ticker": f"W{i}", "title": "w",
+              "side": "no", "price": 0.9, "fair": 0.97, "edge": 0.04, "available": 100, "close": NOW + 86400, "why": ""}
+             for i in range(3)]
+    order = bot._round_robin(opps)
+    assert {order[0]["category"], order[1]["category"]} == {"Crypto", "Climate and Weather"}
+    for o in order:
+        bot.place(o, NOW)
+    cats = {r["category"]: r["open"] for r in bot.by_category()}
+    assert cats == {"Crypto": bot.limits["max_per_category"], "Climate and Weather": 3}
+
+
+def test_a_bundle_whose_rounded_fees_eat_the_profit_is_refused(tmp_path):
+    bot = KalshiBot(root=tmp_path, api=FakeAPI(), prices=FakePrices(), clock=lambda: NOW)
+    legs = [{"ticker": f"L{i}", "price": 0.96} for i in range(30)]
+    opp = {"kind": "no-bundle", "event": "E", "title": "t", "side": "no", "legs": legs, "price": 28.9,
+           "fair": 29, "edge": 0.05, "available": 1, "close": NOW + 3600, "why": ""}
+    assert bot.place(opp, NOW) is None

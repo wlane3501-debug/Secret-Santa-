@@ -1022,3 +1022,8 @@ dialog.perf-sheet { width: min(96vw, 760px); max-height: 92vh; }
 .sys-inc { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding: 10px 0; }
 .sys-inc p { margin: 4px 0; }
 .sys-pre { white-space: pre-wrap; word-break: break-word; max-height: 220px; overflow: auto; padding: 8px; border-radius: 6px; background: rgba(0,0,0,.25); }
+
+/* Champion Locker (Academy) */
+.ac-locker { margin-top: 10px; }
+.ac-locker + .ac-locker { border-top: 1px solid var(--line, rgba(255,255,255,.08)); padding-top: 10px; }
+tr.ac-champ td { background: rgba(255, 200, 60, .07); }

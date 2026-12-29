@@ -53,8 +53,9 @@ class KalshiBot:
         self.tick_seconds, self.scan_minutes, self.min_edge = tick_seconds, scan_minutes, min_edge
         self.clock = clock
         self.lock = threading.RLock()
-        self.limits = {"max_open": 15, "max_stake_pct": 0.02, "daily_loss_pct": 0.05, "kelly": 0.25,
-                       "min_edge": min_edge}
+        # max_per_category: no single category (crypto, above all) can take every slot.
+        self.limits = {"max_open": 24, "max_per_category": 6, "max_stake_pct": 0.02, "daily_loss_pct": 0.05,
+                       "kelly": 0.25, "min_edge": min_edge}
         self.book = self._load("book.json", {"start": bankroll, "cash": bankroll, "bets": [], "day": None,
                                              "day_start": bankroll})
         self.windows: list[dict] = self._load("windows.json", [])
@@ -138,6 +139,8 @@ class KalshiBot:
 
     def step(self) -> None:
         now = self.clock()
+        with self.lock:
+            self._roll_day(now)  # before settling, so overnight losses count toward the new day's limit
         try:
             self.tick_btc15(now)
             if now - self.last_settle > 120:
@@ -177,6 +180,30 @@ class KalshiBot:
             return False, f"daily loss limit hit (-${lost_today:.2f}); no new bets until tomorrow"
         return True, ""
 
+    @staticmethod
+    def _cat(b: dict) -> str:
+        """A bet's category (bets made before categories were stored: crypto unless it's a bundle)."""
+        return b.get("category") or ("Crypto" if b.get("kind") == "crypto" else "Other")
+
+    def by_category(self) -> list[dict]:
+        rows: dict[str, dict] = {}
+        for b in self.book["bets"]:
+            r = rows.setdefault(self._cat(b), {"category": self._cat(b), "open": 0, "settled": 0, "won": 0,
+                                               "staked": 0.0, "pnl": 0.0})
+            if b["status"] == "open":
+                r["open"] += 1
+            elif b["status"] != "void":
+                r["settled"] += 1
+                r["won"] += int((b.get("pnl") or 0) > 0)
+                r["staked"] += b["cost"]
+                r["pnl"] += b.get("pnl") or 0.0
+        out = []
+        for r in rows.values():
+            r["staked"], r["pnl"] = round(r["staked"], 2), round(r["pnl"], 2)
+            r["roi_pct"] = round(100 * r["pnl"] / r["staked"], 1) if r["staked"] else None
+            out.append(r)
+        return sorted(out, key=lambda r: -(r["open"] + r["settled"]))
+
     def place(self, opp: dict, now: float) -> dict | None:
         """Paper-buy at the current ask (as a taker, paying the full fee)."""
         ok, why = self.can_bet(now)
@@ -185,6 +212,9 @@ class KalshiBot:
         bets = self.book["bets"]
         if any(b["status"] == "open" and b["event"] == opp["event"] for b in bets):
             return None  # one bet per event: outcomes in an event are linked
+        cat = opp.get("category") or ("Crypto" if opp.get("kind") == "crypto" else "Other")
+        if sum(1 for b in bets if b["status"] == "open" and self._cat(b) == cat) >= self.limits["max_per_category"]:
+            return None  # spread the bets across categories
         bank = self.equity()
         if opp["kind"] == "no-bundle":
             per_set = opp["price"]
@@ -194,6 +224,8 @@ class KalshiBot:
             legs = [{"ticker": l["ticker"], "price": l["price"], "result": None} for l in opp["legs"]]
             cost = round(sum(l["price"] * sets + fee(l["price"], sets) for l in legs), 2)
             count, price, fees = sets, per_set, round(cost - sum(l["price"] for l in legs) * sets, 2)
+            if (len(legs) - 1) * sets - cost < 0.01 * sets:
+                return None  # each leg's fee rounds up to a cent: the "locked-in" profit is gone
         else:
             price = opp["price"]
             cost_each = price + fee_each(price, opp.get("fee_mult", 1.0))
@@ -213,7 +245,7 @@ class KalshiBot:
                "ticker": opp.get("ticker"), "event": opp["event"], "title": opp["title"], "side": opp["side"],
                "price": round(price, 4), "count": count, "fees": fees, "cost": cost, "fair": opp["fair"],
                "edge": opp["edge"], "close": opp["close"], "why": opp["why"], "legs": legs,
-               "status": "open", "payout": None, "pnl": None}
+               "status": "open", "payout": None, "pnl": None, "category": cat}
         self.book["cash"] = round(self.book["cash"] - cost, 2)
         bets.append(bet)
         log.info("kalshi paper bet: %s %s x%d @ %.2f (edge %.3f)", bet["side"], bet.get("ticker") or bet["event"],
@@ -334,14 +366,14 @@ class KalshiBot:
         with self.lock:
             self.opps, self.scan_stats = opps[:60], {**stats, "time": now, "opportunities": len(opps),
                                                      "api_calls": self.api.calls}
-            for o in opps:
+            for o in self._round_robin(opps):
                 if o["kind"] == "crypto" and o.get("family") == "15m":
                     continue  # the 15-minute recorder handles these at the right moment
                 if o["close"] - now > 7 * 86400:
                     continue  # money tied up too long
                 if self.place(o, now):
                     placed += 1
-                if placed >= 5:
+                if placed >= 6:
                     break
             self.scan_stats["placed"] = placed
             self.scan_stats["lab_placed"] = self.lab.run(events, now)
@@ -350,6 +382,22 @@ class KalshiBot:
                 self.housing_markets = housing_markets(events)
             except Exception as e:
                 log.debug("housing markets: %s", e)
+
+    @staticmethod
+    def _round_robin(opps: list[dict]) -> list[dict]:
+        """Locked-in bundles first, then the best bet of each category in turn, so a busy category
+        (crypto has hundreds of price markets) can't take every new bet."""
+        bundles = [o for o in opps if o["kind"] == "no-bundle"]
+        queues: dict[str, list] = {}
+        for o in opps:
+            if o["kind"] != "no-bundle":
+                queues.setdefault(o.get("category") or "Other", []).append(o)
+        out, qs = list(bundles), [q[::-1] for q in queues.values()]
+        while qs:
+            for q in qs:
+                out.append(q.pop())
+            qs = [q for q in qs if q]
+        return out
 
     # -- studying settled markets (learns every category without waiting weeks) -----------------------
     def _study_safe(self) -> None:
@@ -361,7 +409,7 @@ class KalshiBot:
         finally:
             self._studying = False
 
-    def study_history(self, now: float, days: int = 30, max_markets: int = 6000, hours_before: float = 3.0) -> dict:
+    def study_history(self, now: float, days: int = 60, max_markets: int = 9000, hours_before: float = 3.0) -> dict:
         """Learn from markets that already settled: what each one cost about 3 hours before it closed,
         and whether it resolved YES. That is exactly the situation the scanner bets in, so after one
         study every category Kalshi lists (sports, politics, weather, economics, ...) has a measured
@@ -607,6 +655,7 @@ class KalshiBot:
                 "windows": grid, "window_hit_rate": round(100 * sum(g["called"] for g in called) / len(called), 1)
                 if called else None,
                 "opportunities": self.opps[:25], "scan": self.scan_stats, "next_scan_in": max(0, round(self.last_scan + self.scan_minutes * 60 - now)),
+                "by_category": self.by_category(),
                 "open_bets": [b for b in bets if b["status"] == "open"][-30:][::-1],
                 "settled_bets": [b for b in bets if b["status"] != "open"][-40:][::-1],
                 "lab": self.lab.state(),

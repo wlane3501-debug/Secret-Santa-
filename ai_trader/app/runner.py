@@ -346,7 +346,13 @@ class DeskRunner:
             after = datetime.now(timezone.utc) - timedelta(days=35)
             mine = set(self.session.symbols)
             fills = [f for f in self.session.broker.fills(after) if f["symbol"] in mine]  # not the other bot's
-            closes = closes_from_fills(fills)
+            # What was already held when the window opened (now minus everything since), so a
+            # trade that started before the window isn't mistaken for a new one.
+            held = {s: q for s, q in self.session.broker.positions().items() if s in mine}
+            start = dict(held)
+            for f in fills:
+                start[f["symbol"]] = start.get(f["symbol"], 0.0) - f["qty"]
+            closes = closes_from_fills(fills, start)
             for c in closes:
                 c["time"] = c["time"].tz_convert(self.session.tz).tz_localize(None)
             now = pd.Timestamp.now(tz=self.session.tz).tz_localize(None)
@@ -573,6 +579,7 @@ class DeskRunner:
             ts = self.clock or pd.Timestamp.now()
             if action == "pause":
                 d.paused = True
+                d.pending_entries.clear()  # an entry decided a moment ago would otherwise still be bought
             elif action == "resume":
                 d.paused = False
             elif action == "paper":

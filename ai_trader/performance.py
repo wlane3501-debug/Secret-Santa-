@@ -17,16 +17,29 @@ PERIODS = (("day", "Latest trading day", None), ("week", "Last 7 days", 7), ("mo
 TOP_N = 5
 
 
-def closes_from_fills(fills: list[dict]) -> list[dict]:
+def closes_from_fills(fills: list[dict], start: dict[str, float] | None = None) -> list[dict]:
     """Turn broker fills into closed-trade profits, matched first-in first-out.
 
     fills: [{"symbol", "qty" (signed: + buy, - sell), "price", "time"}] in time order.
+    start: what was already held before the first fill (its buying price is unknown). Fills that
+    only unwind it are skipped, so they can't be mistaken for new trades.
     Returns [{"symbol", "time", "pnl", "side"}], one row per closing fill.
     """
     lots: dict[str, list[list[float]]] = defaultdict(list)  # symbol -> [[signed qty, price], ...]
+    before = {k: v for k, v in (start or {}).items() if abs(v) > 1e-6}
     out = []
     for f in fills:
         s, q, p = f["symbol"], float(f["qty"]), float(f["price"])
+        if s in before:
+            r = before[s]
+            after = r + q
+            if (r > 0) == (after > 0) and abs(after) > 1e-6:
+                before[s] = after  # still unwinding (or adding to) the old holding
+                continue
+            before.pop(s)
+            q = after if abs(after) > 1e-6 else 0.0  # only the part past flat is a new trade
+            if not q:
+                continue
         book, pnl, closed = lots[s], 0.0, False
         while q and book and (book[0][0] > 0) != (q > 0):
             m = min(abs(q), abs(book[0][0]))

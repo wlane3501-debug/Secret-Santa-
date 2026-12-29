@@ -156,3 +156,50 @@ def test_each_desk_reports_its_own_result():
     assert {"today", "banked_today", "open", "week", "month"} <= set(res)
     assert c.get("/api/result").status_code == 401
     assert c.get("/api/peer", headers=h).json()["result"] is None  # no other desk in demo mode
+
+
+def test_fitness_never_prefers_a_tiny_sample():
+    from ai_trader.academy import fitness
+    lucky = {"trades": 2, "t": 120.0}
+    real = {"trades": 80, "t": 1.2}
+    assert fitness(real) > fitness(lucky) and fitness({"trades": 19, "t": 9.0}) < fitness({"trades": 25, "t": 0.1})
+
+
+def test_champion_locker_admits_duels_and_keeps_a_season(tmp_path):
+    import numpy as np
+    import pandas as pd
+    from ai_trader import academy as A
+    from ai_trader.data import synthetic_market
+
+    data = {f"S{i}": synthetic_market(days=30, seed=i, start_price=40 + 10 * i) for i in range(3)}
+    m = A.Market("stocks", data)
+    board = []
+    for k in ("orb", "ema_cross", "vwap_reversion", "momentum"):
+        recipe = {"signals": [k], "need": 1, **A.DEFAULT_EXIT}
+        ev = A.evaluate(m, recipe)
+        board.append({"id": f"stocks:{k}", "name": k, "what": k, "market": "stocks", "by": "Methods classroom",
+                      "grade": "B", "score": 1.0, "recipe": recipe,
+                      "study": ev["study"], "exam": {**ev["exam"], "trades": 50, "avg_r": 0.1, "t": 1.0}})
+    out = A.run_locker({"stocks": m}, board, folder=tmp_path)["stocks"]
+    assert len(out["champions"]) == 4 and out["ranked_by"] == "warm-up" and out["title_holder"]
+    assert all(c["warmup"]["days"] == A.WARMUP_DAYS for c in out["champions"])
+    w = sum(c["warmup"]["record"][0] for c in out["champions"])
+    l = sum(c["warmup"]["record"][1] for c in out["champions"])
+    assert w == l  # every duel has one winner and one loser
+    assert abs(sum(c["warmup"]["rating"] for c in out["champions"]) - 4 * 1500) <= 4  # ratings are zero-sum
+    # next run: they are already in, nobody is re-admitted; and a champion that entered earlier gets a season
+    saved = __import__("json").loads((tmp_path / "locker.json").read_text())
+    for c in saved["stocks"]["champions"]:
+        c["entered"] = "2000-01-01"
+    (tmp_path / "locker.json").write_text(__import__("json").dumps(saved))
+    again = A.run_locker({"stocks": m}, board, folder=tmp_path)["stocks"]
+    assert len(again["champions"]) == 4 and again["ranked_by"] == "season" and again["season_days"] >= 20
+    top = again["champions"][0]
+    assert top["season"]["rating"] >= again["champions"][-1]["season"]["rating"]
+
+
+def test_locker_refuses_weak_methods():
+    from ai_trader.academy import qualifies
+    good = {"recipe": {}, "grade": "B", "exam": {"trades": 60, "avg_r": 0.1, "t": 1.2}}
+    assert qualifies(good)
+    assert not qualifies({**good, "grade": "D"}) and not qualifies({**good, "exam": {"trades": 10, "avg_r": 0.5, "t": 3}})

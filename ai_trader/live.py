@@ -65,6 +65,37 @@ class AlpacaBroker:
             return True  # crypto trades around the clock
         return bool(self._get(f"{self.base}/v2/clock")["is_open"])
 
+    def clock(self) -> dict:
+        """{"is_open", "next_close" (UTC timestamp)} straight from the market clock. For crypto the
+        desk's day ends at midnight UTC."""
+        if self.crypto:
+            now = pd.Timestamp.now(tz="UTC")
+            return {"is_open": True, "next_close": now.normalize() + pd.Timedelta(days=1)}
+        c = self._get(f"{self.base}/v2/clock")
+        return {"is_open": bool(c["is_open"]), "next_close": pd.Timestamp(c["next_close"]).tz_convert("UTC")}
+
+    def open_orders(self) -> set[str]:
+        """Symbols with an order still working at the broker (not filled, cancelled or expired)."""
+        out = set()
+        for o in self._get(f"{self.base}/v2/orders", status="open", limit=500):
+            sym = o["symbol"]
+            if self.crypto and "/" not in sym and sym.endswith("USD"):
+                sym = sym[:-3] + "/USD"
+            out.add(sym)
+        return out
+
+    def last_equity(self) -> float:
+        """The account's equity at the last close: where today's profit and loss is measured from."""
+        a = self._get(f"{self.base}/v2/account")
+        return float(a.get("last_equity") or a["equity"])
+
+    @staticmethod
+    def bars_until(close: pd.Timestamp) -> int | None:
+        """The length of the regular session that ends at `close`, in 5-minute bars."""
+        close = pd.Timestamp(close).tz_convert("America/New_York")
+        minutes = (close - close.normalize()).total_seconds() / 60 - (9 * 60 + 30)
+        return int(minutes // 5) if 60 <= minutes <= 390 else None
+
     def session_bars(self) -> int | None:
         """Today's regular session in 5-minute bars, from the market clock: 78 on a normal day,
         42 on a 1 PM early close (Christmas Eve, July 3, the day after Thanksgiving).
@@ -227,6 +258,9 @@ class LiveSession:
         self._session_day = None
         self.order_errors: list[str] = []
         self.market_open = False
+        self.next_close: pd.Timestamp | None = None  # the real close, from the broker's clock (UTC)
+        self.closing = False  # inside the closing window: no new entries, everything the desk owns is closed
+        self.ordered: set[str] = set()  # symbols this desk has sent orders for since it started
         # Every decision of the trading day (entries with their reasons, exits with stop/target/
         # end-of-day, orders sent and rejections) is appended to one file per day, so the day can
         # be reviewed after the desk is closed. Warm-start replays are not written.
@@ -324,6 +358,18 @@ class LiveSession:
         desk.equity_curve.clear()
         desk.risk.peak_equity = desk.portfolio.equity()
         desk.risk.killed = False
+        # The replay's day is not the real day: start today's risk limits from the account.
+        try:
+            day_start = float(getattr(self.broker, "last_equity", self.broker.equity)())
+        except Exception:
+            day_start = desk.portfolio.equity()
+        r = desk.risk
+        r.day_start_equity = day_start
+        r.halted_for_day = False
+        r.trades_today, r.lost_today, r.loss_streak = {}, {}, 0
+        r.settled_cash, r.bought_today = desk.portfolio.equity(), 0.0
+        r.on_mark(desk.portfolio.equity())  # already down by the daily limit: halted, as it should be
+        self.ordered |= set(self.leftovers)
         self._journal_saved = len(desk.journal)
         log.info("warm start done on %d symbols; monitor live=%s t=%.2f", len(self.symbols), desk.monitor.live,
                  desk.monitor.t_stat)
@@ -332,6 +378,7 @@ class LiveSession:
         """Symbols whose latest real (not shadow) entry or exit in the journal is an entry:
         symbol -> the entry's quantity. Both desks share the journal folder."""
         last: dict[str, float] = {}
+        net: dict[str, float] = {}
         cutoff = (pd.Timestamp.now(tz="America/New_York") - pd.Timedelta(days=days)).strftime("%Y-%m-%d")
         try:
             files = sorted(p for p in self.journal_dir.glob("*.jsonl") if p.stem >= cutoff)
@@ -352,6 +399,15 @@ class LiveSession:
                     last[sym] = float(r["qty"])
                 elif ev in ("EXIT", "LEFTOVER CLOSED"):
                     last.pop(sym, None)
+                # What the desk actually sent to the broker: an exit the broker rejected, or an
+                # entry sent just before a restart, still counts as the desk's own position.
+                if ev == "ORDER SENT" and r.get("qty"):
+                    net[sym] = net.get(sym, 0.0) + float(r["qty"])
+                elif ev == "LEFTOVER CLOSED":
+                    net.pop(sym, None)
+        for sym, q in net.items():
+            if abs(q) > 1e-9 and sym not in last:
+                last[sym] = q
         return last
 
     def _fresh_bars(self) -> dict[str, pd.DataFrame]:
@@ -372,16 +428,23 @@ class LiveSession:
     def step(self) -> bool:
         """Process any newly closed bars and reconcile. Returns True if anything happened."""
         self.refresh_weather()
-        self.market_open = self.broker.market_open()
+        clock = self._read_clock()
+        self.market_open = clock["is_open"]
         if not self.market_open:
             return False
         now = pd.Timestamp.now(tz=self.tz).tz_localize(None)
-        if not self.cfg.crypto and self._session_day != now.normalize():
-            self.session_bars = getattr(self.broker, "session_bars", lambda: None)()  # once a day: early close?
+        if self._session_day != now.normalize():  # a new trading day
             self._session_day = now.normalize()
+            self.closing = self.desk.closing = False
+        if self.next_close is not None and not self.cfg.crypto:
+            # Read on every poll, so an early close (1 PM on Christmas Eve) is never missed, even
+            # when one clock read fails or the desk started mid-day.
+            self.session_bars = AlpacaBroker.bars_until(self.next_close) or self.session_bars
         progressed = False
         if self.leftovers:  # close what an earlier run left open, before anything else
             self.reconcile()
+        if self._in_closing_window():
+            return self._closing_bell(now)
         for s, df in self._fresh_bars().items():
             f = compute_features(df, self.cfg.strategy.opening_range_bars, open_session=True, crypto=self.cfg.crypto,
                                  session_bars=self.session_bars)
@@ -395,17 +458,69 @@ class LiveSession:
             self.reconcile()
         return progressed
 
+    CLOSE_GUARD_MIN = 7  # minutes before the real close: stop opening, close everything the desk owns
+
+    def _read_clock(self) -> dict:
+        reader = getattr(self.broker, "clock", None)
+        if reader is None:  # simple test brokers: no closing time known
+            self.next_close = None
+            return {"is_open": self.broker.market_open(), "next_close": None}
+        c = reader()
+        self.next_close = c.get("next_close")
+        return c
+
+    def minutes_to_close(self) -> float | None:
+        if self.next_close is None:
+            return None
+        return (pd.Timestamp(self.next_close) - pd.Timestamp.now(tz="UTC")).total_seconds() / 60
+
+    def _in_closing_window(self) -> bool:
+        m = self.minutes_to_close()
+        return m is not None and m <= self.CLOSE_GUARD_MIN
+
+    def _closing_bell(self, now: pd.Timestamp) -> bool:
+        """The safety net that does not depend on bars arriving: from a few minutes before the real
+        close, take no new trades and close every position the desk owns, at the broker as well as
+        in the desk's books. Called on every poll in the window, so a rejected or lost closing
+        order is sent again until the account is flat."""
+        did = False
+        if not self.closing:
+            self.closing = self.desk.closing = True
+            n = self.desk.close_all(now, "closing bell: the market closes in a few minutes")
+            mins = self.minutes_to_close() or 0
+            self._save_journal([{"time": str(now), "symbol": "*", "event": "CLOSING BELL",
+                                 "closed": n, "why": f"{mins:.0f} minutes to the close (from the market clock)"}])
+            did = True
+        held = {s: q for s, q in self.broker.positions().items()
+                if q and s in self.symbols and s not in self.hands_off}
+        if held:
+            self.reconcile()
+            did = True
+        return did
+
     def reconcile(self) -> None:
         """Send every order needed to match the desk's targets. One rejected order never
         blocks the others; a flip from long to short is sent as close-then-open."""
-        want = target_positions(self.desk)
+        want = {} if self.closing else target_positions(self.desk)
         have = self.broker.positions()
+        try:
+            working = getattr(self.broker, "open_orders", lambda: set())()
+        except Exception as e:  # can't tell: carry on as before rather than stall
+            log.warning("could not read open orders: %s", e)
+            working = set()
         errors, sent = [], []
         for s in sorted(set(want) | set(have)):
             if s not in self.symbols or s in self.hands_off:
                 continue
             w, h = want.get(s, 0), have.get(s, 0)
             if w == h:
+                continue
+            if s in working:
+                continue  # an order is still working: sending another could double it
+            if w == 0 and h and s not in self.ordered and s not in self.leftovers and self.desk.portfolio.get(s) is None:
+                # Bought after the desk started, and not by the desk (you, by hand, or another bot).
+                self.hands_off[s] = h
+                log.warning("%s (%g) appeared in the account without a desk order - leaving it alone", s, h)
                 continue
             # Crypto fees come out of the coins bought, so the account holds slightly less than
             # ordered. Treat that as filled rather than buying the gap again and again.
@@ -415,6 +530,7 @@ class LiveSession:
             for qty in legs:
                 try:
                     self.broker.market_order(s, qty)
+                    self.ordered.add(s)
                     sent.append({"time": str(pd.Timestamp.now(tz="America/New_York").tz_localize(None)),
                                  "symbol": s, "event": "ORDER SENT", "qty": qty})
                     if s in self.leftovers and w == 0:

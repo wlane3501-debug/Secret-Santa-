@@ -133,6 +133,22 @@ window.Kalshi = (() => {
       el("h3", {}, "Settled"), s.settled_bets.length ? s.settled_bets.map(row) : el("p", { class: "muted small" }, "Nothing settled yet."));
   }
 
+  function categories(s) {
+    const rows = s.by_category || [];
+    if (!rows.length) return null;
+    const lim = s.limits || {};
+    return el("div", { class: "card" },
+      el("div", { class: "kicker" }, "Every category"),
+      el("h3", {}, "Paper bets by category"),
+      el("p", { class: "muted small" }, `At most ${lim.max_per_category || 6} open bets in any one category (${lim.max_open || 24} in all), and each scan takes the best bet of every category in turn, so crypto can't fill every slot.`),
+      el("table", { class: "grid-table" },
+        el("thead", {}, el("tr", {}, ...["Category", "Open", "Settled", "Won", "Profit", "Return"].map((h, i) => el("th", { class: i ? "r" : "" }, h)))),
+        el("tbody", {}, rows.map((r) => el("tr", {},
+          el("td", {}, r.category), el("td", { class: "r num" }, String(r.open)), el("td", { class: "r num" }, String(r.settled)),
+          el("td", { class: "r num" }, String(r.won)), el("td", { class: "r num " + tone(r.pnl) }, signedMoney(r.pnl)),
+          el("td", { class: "r num " + tone(r.roi_pct) }, r.roi_pct == null ? "—" : `${r.roi_pct > 0 ? "+" : ""}${r.roi_pct}%`))))));
+  }
+
   function learning(s) {
     const L = s.learning || {}, m = L.model || {}, sc = s.scorecard;
     const line = (name, k) => { const x = m[k] || { samples: 0 }; return el("li", {}, el("b", {}, name), ` ${x.samples} results${x.active ? ", recalibrated from its own record" : ` (recalibrates at 150)`}`); };
@@ -186,7 +202,7 @@ window.Kalshi = (() => {
     if (!st) return;
     if (st.enabled === false) return fill(box, el("div", { class: "card" }, el("h2", {}, "Kalshi bot"),
       el("p", { class: "muted" }, st.reason || "The Kalshi bot runs with the Stocks desk. Switch to Stocks at the top.")));
-    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), btcReport(st), best(st), lab(st)), el("div", {}, learning(st), bets(st))));
+    fill(box, header(st), el("div", { class: "ks-cols" }, el("div", {}, btc(st), btcReport(st), best(st), lab(st)), el("div", {}, categories(st), learning(st), bets(st))));
   }
   return { poll };
 })();

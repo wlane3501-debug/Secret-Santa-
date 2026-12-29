@@ -167,9 +167,64 @@ window.Academy = (() => {
           el("td", { class: "small num" }, lvlTxt(r.ceiling))))))));
   }
 
+  // Champion Locker: the best methods go head to head every session.
+  function locker() {
+    const L = rep && rep.locker;
+    if (!L) return el("p", { class: "muted small" }, "The locker opens after the next class session: methods graded A, B or C with at least 40 exam trades and a positive edge move in.");
+    return Object.entries(L).map(([mk, x]) => {
+      const champs = x.champions || [];
+      const season = x.ranked_by === "season";
+      if (!champs.length) {
+        return el("div", { class: "ac-locker" }, el("h3", {}, mk === "crypto" ? "Crypto locker" : "Stocks locker"),
+          el("p", { class: "muted small" }, "Empty: no method has qualified yet (it needs a C grade or better, 40+ exam trades and a positive edge)."));
+      }
+      const rows = champs.map((c, i) => {
+        const s = season ? c.season : c.warmup;
+        const [w, l, d] = s.record;
+        return el("tr", { class: i === 0 ? "ac-champ" : "" },
+          el("td", { class: "num" }, i === 0 ? "🏆" : String(i + 1)),
+          el("td", {}, el("b", {}, c.name), el("div", { class: "muted small" }, `${c.by} · ${c.what}`)),
+          el("td", { class: "r num" }, String(s.rating)),
+          el("td", { class: "r num" }, `${w}–${l}` + (d ? `–${d}` : "")),
+          el("td", { class: "r num " + tone(s.total_r) }, R(s.total_r)),
+          el("td", { class: "r num" }, `${s.winning_days}/${s.days}`),
+          el("td", {}, c.warmup.curve && c.warmup.curve.length > 1 ? sparkline(c.warmup.curve) : "—"));
+      });
+      const duels = (x.last_duels || []).slice(0, 6).map((d) => el("li", { class: "small" },
+        `${d.a} ${R(d.a_r)} vs ${d.b} ${R(d.b_r)}: `, el("b", {}, d.winner ? d.winner + " wins" : "draw")));
+      return el("div", { class: "ac-locker" },
+        el("h3", {}, (mk === "crypto" ? "Crypto locker" : "Stocks locker") + (x.title_holder ? ` · title holder: ${x.title_holder}` : "")),
+        el("p", { class: "muted small" }, season
+          ? `Ranked on the season: ${x.season_days} sessions none of them were picked on.`
+          : `Warm-up round: the latest sessions replayed for everyone. These days were part of the exam that picked them, so it's a preview; the real season starts with the next new trading day.`),
+        el("table", { class: "grid-table" },
+          el("thead", {}, el("tr", {}, ...["", "Champion", "Rating", "Duels W–L", "Result", "Up days", "Trend"].map((h, i) => el("th", { class: i >= 2 && i <= 5 ? "r" : "" }, h)))),
+          el("tbody", {}, rows)),
+        duels.length ? el("div", {}, el("div", { class: "muted small" }, `Latest duels (${x.last_duels[0].day}):`), el("ul", { class: "ks-list" }, duels)) : null,
+        (x.bench || []).length ? el("p", { class: "muted small" }, "On the bench, waiting for a spot: " + x.bench.map((b) => `${b.name} (${b.grade})`).join(", ")) : null,
+        (x.events || []).length ? el("div", { class: "muted small" }, x.events.map((e) => el("div", {}, `${e.date}: ${e.events.join("; ")}`))) : null);
+    });
+  }
+
+  function sparkline(v) {
+    const w = 90, h = 24, lo = Math.min(0, ...v), hi = Math.max(0, ...v), sp = hi - lo || 1;
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("width", w); svg.setAttribute("height", h); svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", v.map((x, i) => `${i ? "L" : "M"}${(i / (v.length - 1) * (w - 2) + 1).toFixed(1)},${(h - 2 - (x - lo) / sp * (h - 4)).toFixed(1)}`).join(""));
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", v[v.length - 1] >= 0 ? "var(--up, #3fb950)" : "var(--down, #f85149)");
+    path.setAttribute("stroke-width", "1.6");
+    svg.append(path);
+    return svg;
+  }
+
   function render() {
     fill($("ac-status"), statusLine());
     fill($("ac-picks"), picks());
+    const lk = $("ac-locker");
+    if (lk) fill(lk, locker());
     fill($("ac-board"), board());
     const scBox = $("ac-score");
     if (scBox) { const sc = scorecard(); scBox.hidden = !sc; fill(scBox, sc); }

@@ -91,8 +91,15 @@ class RiskManager:
         self.rejections[reason] = self.rejections.get(reason, 0) + 1
         return RiskDecision(False, reason)
 
-    def review(self, p: TradeProposal, row: pd.Series, pf: Portfolio, size_multiplier: float = 1.0) -> RiskDecision:
+    def review(self, p: TradeProposal, row: pd.Series, pf: Portfolio, size_multiplier: float = 1.0,
+               pending: dict | None = None) -> RiskDecision:
+        """`pending`: entry orders already approved but not yet filled (they fill at the next bar's
+        open). They count toward the position limit and the exposure limit, or several stocks
+        signalling on the same bar would all be approved at once."""
         c, s = self.cfg, self.strat
+        waiting = [o for k, o in (pending or {}).items() if k != p.symbol]
+        waiting_notional = sum(abs(o.qty) * (o.proposal.entry_ref if getattr(o, "proposal", None) else 0.0)
+                               for o in waiting)
         if self.killed:
             return self._reject("kill switch active")
         if self.halted_for_day:
@@ -111,7 +118,7 @@ class RiskManager:
             return self._reject("against the day's trend")
         if self.trades_today.get(p.symbol, 0) >= c.max_trades_per_day:
             return self._reject("max trades per day")
-        if len(pf.all_positions()) >= c.max_open_positions:
+        if len(pf.all_positions()) + len(waiting) >= c.max_open_positions:
             return self._reject("max open positions")
         if not math.isnan(row.vol_ratio) and row.vol_ratio > c.max_vol_ratio:
             return self._reject("volatility too extreme")
@@ -131,7 +138,7 @@ class RiskManager:
         fr = c.fractional
         qty = risk_dollars / rps
         qty = min(qty, equity * c.max_position_pct / p.entry_ref)
-        headroom = equity * c.max_gross_exposure - pf.gross_exposure()
+        headroom = equity * c.max_gross_exposure - pf.gross_exposure() - waiting_notional
         if c.cash_account:  # only settled cash can buy; today's sale proceeds are not settled yet
             headroom = min(headroom, self.settled_cash - self.bought_today)
         qty = min(qty, max(0.0, headroom) / p.entry_ref)

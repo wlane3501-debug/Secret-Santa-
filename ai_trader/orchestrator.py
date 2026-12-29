@@ -72,6 +72,7 @@ class Desk:
         self._day = None
         # Operator controls (e.g. from the phone app). They can only reduce risk.
         self.paused = False  # no new entries; open positions are still managed
+        self.closing = False  # set by the live session near the real close: no new entries until tomorrow
         self.force_paper = False  # new entries go to the shadow book regardless of the monitor
         # Extra checks before a new trade (market weather, price sanity): each returns None, or
         # {"block": True, "why": ...} to skip the trade, or {"size": 0.5, "why": ...} to shrink it.
@@ -194,7 +195,7 @@ class Desk:
             self.pending_entries.clear()
 
     def _consider(self, proposal, row: pd.Series) -> None:
-        if self.paused:
+        if self.paused or self.closing:
             return
         size = 1.0
         for gate in self.gates:
@@ -213,7 +214,7 @@ class Desk:
                     self._log(row.name, proposal.symbol, "SKIPPED", why=g["why"])
                 return
             size = min(size, float(g.get("size", 1.0)))
-        decision = self.risk.review(proposal, row, self.portfolio, size_multiplier=size)
+        decision = self.risk.review(proposal, row, self.portfolio, size_multiplier=size, pending=self.pending_entries)
         if not decision.approved:
             return
         order = decision.order
@@ -233,6 +234,17 @@ class Desk:
                     return
             order.reason += f" | CRO: {rv.reasoning}"
         self.pending_entries[order.symbol] = order
+
+    def close_all(self, ts: pd.Timestamp, reason: str) -> int:
+        """Close every position (live and shadow) at its last mark and cancel pending orders,
+        without pausing: used by the closing-bell guard."""
+        self.pending_entries.clear()
+        self.pending_exits.clear()
+        positions = list(self.portfolio.all_positions())
+        row = pd.Series(dtype=float, name=ts)
+        for s in positions:
+            self._exit(s, self.portfolio.marks.get(s, self.portfolio.get(s).entry_price), row, reason)
+        return len(positions)
 
     def flatten_all(self, ts: pd.Timestamp, reason: str = "operator flatten") -> int:
         """Close every position at its last mark, cancel pending orders, and pause new entries."""
