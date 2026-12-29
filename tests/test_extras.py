@@ -460,3 +460,10 @@ def test_keepalive_does_not_load_pandas():
     out = subprocess.run([sys.executable, "-c", "import sys, ai_trader.keepalive; print('pandas' in sys.modules)"],
                          capture_output=True, text=True, check=True).stdout.strip()
     assert out == "False"
+
+
+def test_sentinel_does_not_read_a_kill_exit_code_as_a_rate_limit():
+    from ai_trader.sentinel import explain
+    assert "outside" in explain("desk went down after 301.1 min (exit code 4294967295)")["cause"]
+    assert "rate limit" in explain("HTTP 429 Too Many Requests")["cause"]
+    assert "rate limit" not in explain("order id 14290 filled")["cause"]

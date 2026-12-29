@@ -22,6 +22,7 @@ from __future__ import annotations
 import collections
 import json
 import logging
+import re
 import shutil
 import sys
 import threading
@@ -33,6 +34,8 @@ DIR = Path.home() / ".ai_trader"
 log = logging.getLogger(__name__)
 
 RULES = [  # (words to look for, plain-words cause, what happens next)
+    (("exit code 4294967295", "exit code -1", "exit code 15", "terminated"),
+     "the desk was stopped from outside (by hand, or by another program)", "the keep-alive watcher started it again"),
     (("401", "403", "unauthorized", "forbidden", "apca_api", "invalid api key", "authentication"),
      "the broker or a data service refused the keys", "check the keys in alpaca-keys.cmd; the desk retries"),
     (("429", "rate limit", "too many requests"),
@@ -58,7 +61,8 @@ RULES = [  # (words to look for, plain-words cause, what happens next)
 def explain(text: str) -> dict:
     low = (text or "").lower()
     for words, cause, next_ in RULES:
-        if any(w in low for w in words):
+        # Status codes (429, 503, ...) count only as whole numbers: exit code 4294967295 is not a 429.
+        if any(re.search(rf"(?<!\d){w}(?!\d)", low) if w.isdigit() else w in low for w in words):
             return {"cause": cause, "next": next_}
     return {"cause": "an unexpected error", "next": "recorded with its traceback so it can be fixed"}
 
@@ -96,6 +100,8 @@ class _Tail(logging.Handler):
             msg = str(record.msg)
         self.s.lines.append(f"{time.strftime('%H:%M:%S', time.localtime(record.created))} {record.levelname[0]} "
                             f"{record.name}: {msg}"[:400])
+        if record.name == "asyncio" and "_call_connection_lost" in msg:
+            return  # Windows noise when a phone or browser tab drops its connection: not a desk problem
         if record.levelno >= logging.ERROR:
             tb = "".join(traceback.format_exception(*record.exc_info)) if record.exc_info else ""
             self.s.record("error", f"{record.name}: {msg}", tb=tb, source=record.name)
