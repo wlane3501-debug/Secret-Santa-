@@ -167,7 +167,7 @@ function render(st) {
 // ---------- each desk's own money ----------
 // Both desks trade one paper account, so the balance mixes them. Each desk reports its own
 // result (/api/result) and the other desk's comes along with /api/peer.
-const Results = { mine: null, other: null, otherMarket: null, at: 0 };
+const Results = { mine: null, other: null, otherMarket: null, at: 0, bal: null };
 async function loadResults() {
   if (Date.now() - Results.at < 15000) return;
   Results.at = Date.now();
@@ -177,6 +177,24 @@ async function loadResults() {
     Results.other = p.up ? p.result : null;
     Results.otherMarket = p.port ? p.other : null;
   } catch { Results.other = null; }
+  try { Results.bal = await api("/api/balances"); } catch { Results.bal = null; }
+}
+
+// Four balances: stocks, crypto, Kalshi, and everything together.
+function renderBalances() {
+  const b = Results.bal, box = $("balances");
+  if (!box) return;
+  if (!b || b.error) { fill(box); return; }
+  const tile = (name, v, sub, cls) => el("div", { class: "bal " + (cls || "") },
+    el("div", { class: "bal-name" }, name), el("div", { class: "bal-v num" }, v == null ? "—" : money(v)),
+    sub ? el("div", { class: "muted small" }, sub) : null);
+  const k = b.kalshi;
+  const out = b.stocks.outside && b.stocks.outside.length ? `incl. ${b.stocks.outside.join(", ")} (not the desk's)` : "cash + stocks";
+  fill(box,
+    tile("Stocks", b.stocks.balance, out),
+    tile("Crypto", b.crypto.balance, b.crypto.balance ? "crypto held now" : "nothing held right now"),
+    tile("Kalshi", k ? k.balance : null, k ? `${signedMoney(k.pnl)} since $${Math.round(k.start).toLocaleString()} · ${k.open_bets} bets open` : "not running"),
+    tile("Total", b.total, "all three together", "total"));
 }
 const MARKET_NAME = { stocks: "Stocks", crypto: "Crypto" };
 function deskName(st) { return st.crypto ? "crypto" : "stocks"; }
@@ -245,6 +263,7 @@ function renderResults(st) {
   $("acct-line").textContent = Results.otherMarket
     ? `Shared paper account (both desks): ${money(st.equity)} · ${signedMoney(st.day_pnl)} since its day began`
     : `Account balance: ${money(st.equity)}`;
+  renderBalances();
 }
 
 // ---------- the command center (Home) ----------

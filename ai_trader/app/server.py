@@ -106,6 +106,13 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
     async def result(request: Request):
         return JSONResponse(runner.desk_result())
 
+    async def balances(request: Request):
+        try:
+            peer = None if getattr(runner, "kalshi", None) is not None else runner.peer.result(token)
+            return JSONResponse(clean(runner.balances(peer)))
+        except Exception as e:  # the broker can be briefly unreachable
+            return JSONResponse({"error": f"could not read the balances: {e}"}, status_code=502)
+
     async def kalshi(request: Request):
         bot = getattr(runner, "kalshi", None)
         if bot is None:
@@ -196,6 +203,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/nightly", guard(nightly)),
         Route("/api/peer", guard(peer), methods=["GET", "POST"]),
         Route("/api/result", guard(result)),
+        Route("/api/balances", guard(balances)),
         Route("/api/academy", guard(academy), methods=["GET", "POST"]),
         Route("/api/kalshi", guard(kalshi)),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),

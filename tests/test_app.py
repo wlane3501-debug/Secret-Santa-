@@ -109,3 +109,27 @@ def test_backtest_job_validates_and_runs():
     st = jobs.get()
     assert st["status"] == "done", st
     assert "total_return_pct" in st["result"]["metrics"] and st["result"]["equity_curve"]
+
+
+def test_balances_split_stocks_crypto_kalshi_and_total():
+    import types
+
+    from starlette.testclient import TestClient
+
+    from ai_trader.app.runner import DeskRunner
+    from ai_trader.app.server import create_app
+
+    r = DeskRunner(mode="demo")
+    c = TestClient(create_app(r, "tok"))
+    b = c.get("/api/balances", headers={"Authorization": "Bearer tok"}).json()
+    assert set(b) >= {"stocks", "crypto", "kalshi", "total", "account"} and b["total"] == b["account"]
+    # an Alpaca account holding stocks, crypto and another bot's QQQ, with Kalshi alongside
+    broker = types.SimpleNamespace(equity=lambda: 100_000.0, holdings=lambda: [
+        {"symbol": "AAPL", "crypto": False, "value": 5_000.0}, {"symbol": "QQQ", "crypto": False, "value": -8_000.0},
+        {"symbol": "SOLUSD", "crypto": True, "value": 2_500.0}])
+    r.mode, r.account, r._bal_cache = "alpaca", "paper", None
+    r.session = types.SimpleNamespace(broker=broker, symbols=["AAPL"], hands_off={"QQQ": -16})
+    b = r.balances({"kalshi": {"balance": 1_099.16, "start": 1000.0, "pnl": 99.16, "open_bets": 19}})
+    assert b["crypto"]["balance"] == 2_500.0 and b["stocks"]["balance"] == 97_500.0
+    assert b["stocks"]["outside"] == ["QQQ"] and b["kalshi"]["balance"] == 1_099.16
+    assert b["total"] == 101_099.16

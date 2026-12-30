@@ -413,8 +413,54 @@ class DeskRunner:
                      "today": round(banked + open_today, 2), "banked_today": round(banked, 2),
                      "open": round(open_total, 2), "trades_today": n, "won_today": won,
                      "week": (periods.get("week") or {}).get("total"), "month": (periods.get("month") or {}).get("total"),
-                     "month_win_rate": (periods.get("month") or {}).get("win_rate")})
+                     "month_win_rate": (periods.get("month") or {}).get("win_rate"),
+                     "kalshi": self.kalshi_balance()})
         self._result_cache = (_time.time(), out)
+        return out
+
+    def kalshi_balance(self) -> dict | None:
+        """The Kalshi paper bankroll (it runs with the stock desk; None here otherwise)."""
+        bot = self.kalshi
+        if bot is None:
+            return None
+        with bot.lock:
+            eq, start = bot.equity(), bot.book["start"]
+            open_n = sum(1 for b in bot.book["bets"] if b["status"] == "open")
+        return {"balance": round(eq, 2), "start": start, "pnl": round(eq - start, 2), "open_bets": open_n}
+
+    def balances(self, peer_result: dict | None = None) -> dict:
+        """Stocks, crypto, Kalshi and the total, each in dollars.
+
+        Both desks trade ONE Alpaca paper account, so its balance is split by what the money is in
+        right now: crypto = what the crypto held is worth; stocks = everything else in the account
+        (cash and stocks, including positions the desk doesn't manage). Kalshi is its own paper
+        bankroll. The total adds the account and Kalshi."""
+        import time as _time
+
+        cached = getattr(self, "_bal_cache", None)
+        if cached and _time.time() - cached[0] < 20:
+            return cached[1]
+        kal = self.kalshi_balance() or (peer_result or {}).get("kalshi")
+        if self.mode == "alpaca":
+            broker = self.session.broker
+            account = broker.equity()
+            held = broker.holdings()
+            crypto = sum(h["value"] for h in held if h["crypto"])
+            outside = [h["symbol"] for h in held if not h["crypto"] and h["symbol"] in self.session.hands_off]
+            source = "Alpaca paper account" if self.account == "paper" else "Alpaca account"
+        else:
+            with self.lock:
+                account = self.desk.portfolio.equity()
+            crypto = account if self.cfg.crypto else 0.0
+            outside, source = [], "demo"
+        stocks = account - crypto
+        out = {"stocks": {"balance": round(stocks, 2), "outside": outside},
+               "crypto": {"balance": round(crypto, 2)},
+               "kalshi": kal,
+               "account": round(account, 2),
+               "total": round(account + (kal["balance"] if kal else 0.0), 2),
+               "source": source}
+        self._bal_cache = (_time.time(), out)
         return out
 
     def bars(self, symbol: str, n: int = 240) -> dict:

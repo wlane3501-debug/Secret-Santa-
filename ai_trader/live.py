@@ -122,6 +122,11 @@ class AlpacaBroker:
             out[sym] = float(p["qty"])
         return out
 
+    def holdings(self) -> list[dict]:
+        """Every position in the account with what it's worth now: [{symbol, crypto, value}]."""
+        return [{"symbol": p["symbol"], "crypto": p.get("asset_class") == "crypto",
+                 "value": float(p.get("market_value") or 0.0)} for p in self._get(f"{self.base}/v2/positions")]
+
     def position_details(self) -> dict[str, dict]:
         """Open positions with their profit: in total, and since the last close (today)."""
         out = {}
