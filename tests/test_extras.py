@@ -467,3 +467,32 @@ def test_sentinel_does_not_read_a_kill_exit_code_as_a_rate_limit():
     assert "outside" in explain("desk went down after 301.1 min (exit code 4294967295)")["cause"]
     assert "rate limit" in explain("HTTP 429 Too Many Requests")["cause"]
     assert "rate limit" not in explain("order id 14290 filled")["cause"]
+
+
+def test_desk_starts_even_when_the_console_cannot_draw_the_qr_code(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from ai_trader.app import server
+
+    class Broken:
+        def __init__(self, **k): pass
+        def add_data(self, u): pass
+        def print_ascii(self, **k): raise UnicodeEncodeError("charmap", "x", 0, 1, "nope")
+
+    ran = []
+    monkeypatch.setitem(sys.modules, "qrcode", types.SimpleNamespace(QRCode=Broken))
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: ran.append(1)))
+    monkeypatch.setattr(server, "load_token", lambda: "tok")
+    monkeypatch.setattr(server, "create_app", lambda r, t: None)
+    runner = types.SimpleNamespace(start=lambda: None,
+                                   sentinel=types.SimpleNamespace(shutdown=lambda clean: None))
+    server.serve(runner, host="127.0.0.1", port=1)
+    assert ran  # the web server still started
+
+
+def test_keepalive_gives_the_desk_a_utf8_pipe():
+    import inspect
+
+    from ai_trader import keepalive
+    assert "PYTHONIOENCODING" in inspect.getsource(keepalive.supervise)

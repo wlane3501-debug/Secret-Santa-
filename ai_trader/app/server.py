@@ -235,6 +235,8 @@ def serve(runner: DeskRunner, host: str = "127.0.0.1", port: int = 8000) -> None
         qr.print_ascii(invert=True)
     except ImportError:
         print("  (pip install qrcode to show a scannable QR code here)")
+    except Exception as e:  # a console that can't draw it must never stop the desk
+        print(f"  (no QR code here: {type(e).__name__})")
     print()
     try:
         uvicorn.run(create_app(runner, token), host=host, port=port, log_level="warning")

@@ -18,6 +18,7 @@ from __future__ import annotations
 import collections
 import json
 import re
+import os
 import subprocess
 import sys
 import threading
@@ -84,7 +85,10 @@ def supervise(args: list[str], *, spawn=None, checker=check, sleep=time.sleep, c
     port = port_of(args)
     spawn = spawn or (lambda: subprocess.Popen([sys.executable, "-u", "-m", "ai_trader", *args],
                                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                               text=True, encoding="utf-8", errors="replace", bufsize=1))
+                                               text=True, encoding="utf-8", errors="replace", bufsize=1,
+                                               # the desk writes UTF-8 into the pipe (Windows would
+                                               # otherwise pick an old code page and fail on symbols)
+                                               env={**os.environ, "PYTHONIOENCODING": "utf-8"}))
     wait, starts, code = 5.0, 0, 0
     while max_starts is None or starts < max_starts:
         starts += 1
