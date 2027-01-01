@@ -49,17 +49,24 @@ class FakeBroker:
         return out
 
 
+def test_default_lineup_adds_james_from_the_video():
+    f = B.pick_fighters(board())
+    assert [x["name"] for x in f] == ["Zed", "Lux", "Pia", "James"]
+    assert f[-1]["recipe"]["signals"] == ["level_break"] and f[-1]["recipe"]["scale"] == [1.0, 2.0]
+
+
 def test_pick_fighters_takes_the_named_stock_methods_in_order():
-    f = B.pick_fighters(board(), ("Zed", "Lux", "Pia"))
+    f = B.pick_fighters(board(), ("Zed", "Lux", "Pia"), n=3)
     assert [x["name"] for x in f] == ["Zed", "Lux", "Pia"]
     assert all(x["id"].startswith("x:") for x in f)  # the stock versions, never crypto
-    f2 = B.pick_fighters(board(), ("Nobody", "Pia"))
+    f2 = B.pick_fighters(board(), ("Nobody", "Pia"), n=3)
     assert [x["name"] for x in f2][:1] == ["Pia"] and len(f2) == 3  # filled up from the top of the board
 
 
 def test_summary_curve_years_and_drop():
     months = ["2024-01", "2024-02", "2024-03"]
-    s = B.summary([("2024-01-05", 1.0), ("2024-02-02", -2.0), ("2024-03-01", 0.5)], months)
+    s = B.summary([("2024-01-05", 1.0, "QQQ"), ("2024-02-02", -2.0, "AAA"), ("2024-03-01", 0.5, "QQQ")], months)
+    assert s["qqq"]["trades"] == 2 and s["qqq"]["dollars"] == 750.0
     assert s["curve"] == [500.0, -500.0, -250.0]  # $500 per R
     assert s["years"]["2024"]["trades"] == 3 and s["dollars"] == -250.0
     assert s["worst_drop"] == 1000.0
@@ -70,10 +77,11 @@ def test_full_battle_on_fake_prices(tmp_path):
     broker = FakeBroker()
     now = datetime(2027, 1, 1, 17, tzinfo=timezone.utc)
     fighters = B.pick_fighters(board())
-    rep = B.run_battle(["SPY", "AAA"], fighters, broker=broker, folder=tmp_path, years=2, now=now)
+    rep = B.run_battle(["SPY", "QQQ"], fighters, broker=broker, folder=tmp_path, years=2, now=now)
     assert rep["status"] == "done", rep.get("error")
     b = rep["board"]
-    assert {f["name"] for f in b["fighters"]} == {"Zed", "Lux", "Pia"}
+    assert {f["name"] for f in b["fighters"]} == {"Zed", "Lux", "Pia", "James"}
+    assert all(f["result"]["qqq"] for f in b["fighters"])
     assert len(b["months"]) == 25 and b["months"][0] == "2025-01" and b["months"][-1] == "2027-01"
     for f in b["fighters"]:
         assert len(f["result"]["curve"]) == 25
@@ -85,7 +93,7 @@ def test_full_battle_on_fake_prices(tmp_path):
     assert B.latest(tmp_path)["status"] == "done"
     # Finished years are cached on disk; a second run downloads only the current year.
     n = len(broker.calls)
-    B.run_battle(["SPY", "AAA"], fighters, broker=broker, folder=tmp_path, years=2, now=now)
+    B.run_battle(["SPY", "QQQ"], fighters, broker=broker, folder=tmp_path, years=2, now=now)
     again = broker.calls[n:]
     assert all(pd.Timestamp(a).year == 2027 for _, a, _ in again)
 

@@ -140,7 +140,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
                 body = await request.json()
             except ValueError:
                 body = {}
-            names = [str(n)[:20] for n in (body.get("names") or ["Zed", "Lux", "Pia"])][:3]
+            names = [str(n)[:20] for n in (body.get("names") or ["Zed", "Lux", "Pia", "James"])][:4]
             try:
                 runner.battle.start(names)
             except (RuntimeError, OSError) as e:

@@ -11,6 +11,7 @@
   --grid: #ececea;
   --series-1: #257de0;
   --bt-3: #00b894;
+  --bt-4: #f2a600;
   --track: #e6eef9;
   --good: #0aac23;
   --good-text: #006c10;
@@ -40,6 +41,7 @@
   --grid: #20252c;
   --series-1: #338ced;
   --bt-3: #00a888;
+  --bt-4: #d28e05;
   --series-2: #e76624;
   --track: #1b2633;
   --good-text: #2fd15a;
@@ -1040,7 +1042,7 @@ tr.ac-champ td { background: rgba(255, 200, 60, .07); }
 /* Five-Year Battle */
 .bt-progress { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 6px 0; }
 .bt-progress span { display: block; height: 100%; background: var(--series-1); transition: width .6s; }
-.bt-fighters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+.bt-fighters { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; margin: 12px 0; }
 @media (max-width: 700px) { .bt-fighters { grid-template-columns: 1fr; } }
 .bt-fighter { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 10px; padding: 10px 12px; transition: box-shadow .3s, transform .3s; }
 .bt-fighter.lead { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent); transform: translateY(-2px); }

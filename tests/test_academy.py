@@ -247,3 +247,27 @@ def test_academy_runs_the_hourly_crypto_class(tmp_academy):
     assert "hourly chart" in c["students"][0]["describe"]
     assert any(m["id"].startswith("crypto:hourly_") for m in rep["methods"])
     assert "crypto" in rep.get("locker", {})
+
+
+def test_scaled_exit_sells_in_pieces_and_moves_the_stop_to_breakeven():
+    # entry 100 at bar 1, 1R = 1.0. Bar 2 reaches 1R, bar 3 reaches 2R, bar 4 comes back to 100.
+    o = np.array([100, 100, 100.5, 101.5, 101.0])
+    h = np.array([100, 100.2, 101.1, 102.1, 101.2])
+    l = np.array([100, 99.5, 100.4, 101.2, 99.9])
+    c = np.array([100, 100.1, 101.0, 101.8, 100.0])
+    r, j = A._scaled_exit(o, h, l, c, 0, 4, 1, 100.0, 1.0, [1.0, 2.0], 4.0)
+    # a third at +1R, a third at +2R, the last third stopped at break-even: (1 + 2 + 0) / 3
+    assert r == pytest.approx(1.0) and j == 3
+    # never reaching 1R: the whole position is stopped at -1R
+    r2, _ = A._scaled_exit(o, np.full(5, 100.3), np.array([100, 99.5, 98.9, 99, 99]), c, 0, 4, 1, 100.0, 1.0, [1.0, 2.0], 4.0)
+    assert r2 == pytest.approx(-1.0)
+    # short: the mirror image
+    r3, _ = A._scaled_exit(200 - o, 200 - l, 200 - h, 200 - c, 0, 4, -1, 100.0, 1.0, [1.0, 2.0], 4.0)
+    assert r3 == pytest.approx(1.0)
+
+
+def test_a_scaled_recipe_runs_in_the_simulator():
+    m = A.Market("stocks", random_market(3, 60, 4))
+    r, d = A.simulate(m, {"signals": ["level_break"], "scale": [1.0, 2.0], "rr": 4.0, "stop_atr": 1.5,
+                          "start": 1, "stop_before": 30, "hold": 999})
+    assert np.isfinite(r).all() and (r <= 4.0).all() and (r >= -1.5).all()

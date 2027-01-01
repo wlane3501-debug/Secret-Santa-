@@ -337,6 +337,7 @@ def simulate(m: Market, recipe: dict) -> tuple[np.ndarray, np.ndarray]:
     stop_atr, rr, hold = recipe.get("stop_atr", 1.5), recipe.get("rr", 2.0), int(recipe.get("hold", 24))
     start, stop_before = int(recipe.get("start", 6)), int(recipe.get("stop_before", 6))
     cost = 2 * COST_BPS[m.name] / 1e4
+    scale = [float(x) for x in recipe.get("scale") or []]  # take profits in pieces at these R targets
     ok = (sig != 0) & (m.bar >= start) & (m.left > stop_before) & (m.atr > 0)
     cand = np.flatnonzero(ok)
     rs, days = [], []
@@ -352,6 +353,12 @@ def simulate(m: Market, recipe: dict) -> tuple[np.ndarray, np.ndarray]:
             continue
         stop, tgt = e - d * dist, e + d * dist * rr
         end = min(de[i], i + hold)
+        if scale:
+            r, j = _scaled_exit(o, h, l, c, i, end, d, e, dist, scale, rr)
+            rs.append(r - cost * e / dist)
+            days.append(m.day[i])
+            free_from = i + 1 + j + 1
+            continue
         lo_, hi_ = l[i + 1:end + 1], h[i + 1:end + 1]
         if d > 0:
             hs, ht = lo_ <= stop, hi_ >= tgt
@@ -371,6 +378,28 @@ def simulate(m: Market, recipe: dict) -> tuple[np.ndarray, np.ndarray]:
         days.append(m.day[i])
         free_from = i + 1 + j + 1
     return np.asarray(rs, dtype=float), np.asarray(days, dtype="datetime64[ns]")
+
+
+def _scaled_exit(o, h, l, c, i, end, d, e, dist, scale, rr) -> tuple[float, int]:
+    """Sell the position in equal pieces: one at each `scale` target (in R), the last at `rr` or the
+    close. After the first piece is sold the stop moves to the entry price, so the rest can't lose.
+    Each bar checks the stop first (the cautious assumption). Returns (R before costs, bars held)."""
+    targets = sorted(scale) + [rr]
+    piece = 1.0 / len(targets)
+    got, k, stop = 0.0, 0, e - d * dist
+    for j, b in enumerate(range(i + 1, end + 1)):
+        lo, hi = (l[b], h[b]) if d > 0 else (-h[b], -l[b])  # in the trade's direction
+        st = d * stop
+        if lo <= st:  # stopped: everything left goes at the stop (or the open, if it gapped through)
+            px = min(st, d * o[b]) if j > 0 else st
+            return got + (len(targets) - k) * piece * (px - d * e) / dist, j
+        while k < len(targets) and hi >= d * (e + d * dist * targets[k]):
+            got += piece * targets[k]
+            k += 1
+            stop = e  # breakeven once the first piece is sold
+        if k == len(targets):
+            return got, j
+    return got + (len(targets) - k) * piece * d * (c[end] - e) / dist, end - (i + 1)
 
 
 def stats(r: np.ndarray) -> dict:

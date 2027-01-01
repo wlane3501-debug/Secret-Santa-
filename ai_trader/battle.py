@@ -34,7 +34,20 @@ BATTLE_DIR = Path.home() / ".ai_trader" / "battle"
 YEARS = 5
 ACCOUNT = 100_000.0
 RISK = 0.005  # the desk's risk per trade: 0.5% of the account
-DEFAULT_NAMES = ("Zed", "Lux", "Pia")
+DEFAULT_NAMES = ("Zed", "Lux", "Pia", "James")
+
+# James: the key-level breakout from the user's video (a trading group's reel). Before the open he
+# marks a key level; when price breaks through it he buys (calls on QQQ), then sells in pieces as it
+# runs and keeps a last piece. Tested here on the shares: no options, no futures.
+JAMES = {"id": "guest:james", "name": "James", "by": "Guest (from your video)", "grade": "–",
+         "what": "Key level breakout: buy a break above a level set before the day (sell a break below), "
+                 "mornings only; sell a third at 1R, a third at 2R and the last at 4R or the close, "
+                 "stop to break-even after the first sale",
+         "recipe": {"signals": ["level_break"], "need": 1, "side": "both", "with_trend": False,
+                    "min_rel_volume": 0, "start": 1, "stop_before": 30, "stop_atr": 1.5, "rr": 4.0,
+                    "scale": [1.0, 2.0], "hold": 999},
+         "exam": {"trades": None, "win_rate": None, "avg_r": None, "t": None}}
+GUESTS = {"James": JAMES}
 
 
 def _write(rep: dict, folder: Path) -> None:
@@ -51,10 +64,13 @@ def latest(folder: Path | None = None) -> dict:
         return {"status": "never"}
 
 
-def pick_fighters(board: list[dict], names=DEFAULT_NAMES, n: int = 3) -> list[dict]:
+def pick_fighters(board: list[dict], names=DEFAULT_NAMES, n: int = 4) -> list[dict]:
     """The named methods from the Academy's stock leaderboard (best-ranked one of each name), or the top n."""
     stocks = [e for e in board if e.get("market") == "stocks" and e.get("recipe")]
     out, seen = [], set()
+    guests = [GUESTS[x] for x in names if x in GUESTS]
+    names = [x for x in names if x not in GUESTS]
+    n = max(0, n - len(guests))
     for want in names:
         e = next((e for e in stocks if e["name"].split("'")[0] == want and e["id"] not in seen), None)
         if e:
@@ -68,7 +84,8 @@ def pick_fighters(board: list[dict], names=DEFAULT_NAMES, n: int = 3) -> list[di
             seen.add(e["id"])
     return [{"id": e["id"], "name": e["name"].split("'")[0], "by": e.get("by"), "what": e.get("what"),
              "recipe": e["recipe"], "grade": e.get("grade"),
-             "exam": {k: e["exam"].get(k) for k in ("trades", "win_rate", "avg_r", "t")}} for e in out[:n]]
+             "exam": {k: e["exam"].get(k) for k in ("trades", "win_rate", "avg_r", "t")}} for e in out[:n]] + \
+        [dict(g) for g in guests]
 
 
 # -- prices ---------------------------------------------------------------------------------------
@@ -108,11 +125,11 @@ def history(broker, sym: str, years: list[int], folder: Path, start: datetime, n
 
 def summary(trades: list[tuple[str, float]], months: list[str]) -> dict:
     """trades: (YYYY-MM-DD, R). Monthly curve in dollars, per-year results, and the usual stats."""
-    r = np.array([x for _, x in trades], dtype=float)
+    r = np.array([t[1] for t in trades], dtype=float)
     st = A.stats(r)
     by_month: dict[str, float] = {}
     by_year: dict[str, list[float]] = {}
-    for d, x in trades:
+    for d, x, *_ in trades:
         by_month[d[:7]] = by_month.get(d[:7], 0.0) + x
         by_year.setdefault(d[:4], []).append(x)
     per = RISK * ACCOUNT
@@ -125,7 +142,9 @@ def summary(trades: list[tuple[str, float]], months: list[str]) -> dict:
     years = {y: {"trades": len(v), "r": round(float(sum(v)), 2), "dollars": round(float(sum(v)) * per, 2),
                  "win_rate": round(100 * float(np.mean(np.array(v) > 0)), 1) if v else None}
              for y, v in sorted(by_year.items())}
-    return {**st, "dollars": round(float(r.sum()) * per, 2), "curve": curve, "years": years,
+    q = np.array([t[1] for t in trades if len(t) > 2 and t[2] == "QQQ"], dtype=float)
+    qqq = {**A.stats(q), "dollars": round(float(q.sum()) * per, 2)} if len(q) else None
+    return {**st, "qqq": qqq, "dollars": round(float(r.sum()) * per, 2), "curve": curve, "years": years,
             "worst_drop": round(worst, 2), "winning_months": sum(1 for m in months if by_month.get(m, 0) > 0),
             "losing_months": sum(1 for m in months if by_month.get(m, 0) < 0)}
 
@@ -189,7 +208,7 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
             m = A.Market("stocks", {sym: df})
             for f in fighters:
                 r, d = A.simulate(m, f["recipe"])
-                trades[f["id"]].extend((str(pd.Timestamp(x).date()), float(v)) for x, v in zip(d, r))
+                trades[f["id"]].extend((str(pd.Timestamp(x).date()), float(v), sym) for x, v in zip(d, r))
             del m, df
             gc.collect()
             rep["done"].append(sym)
@@ -222,6 +241,6 @@ def main(names: list[str] | None = None) -> dict:
         return rep
     wl = Path.cwd() / "watchlist.txt"
     symbols = parse_symbols("", str(wl)) if wl.exists() else ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "AMZN", "META"]
-    if "SPY" in symbols:  # SPY first: the buy-and-hold line appears from the start
-        symbols = ["SPY"] + [s for s in symbols if s != "SPY"]
+    # SPY first (the buy-and-hold line appears from the start), then QQQ: James's own market.
+    symbols = ["SPY", "QQQ"] + [s for s in symbols if s not in ("SPY", "QQQ")]
     return run_battle(symbols, fighters)

@@ -39,6 +39,10 @@ LIVE_URL = "https://api.alpaca.markets"
 DATA_URL = "https://data.alpaca.markets"
 
 
+# Symbols another bot trades in the same account; the desk may trade them too, counting its own shares.
+SHARED_SYMBOLS = ("QQQ",)
+
+
 class AlpacaBroker:
     def __init__(self, live: bool = False, feed: str = "iex", crypto: bool = False):
         if live and os.environ.get("AI_TRADER_ALLOW_LIVE") != "yes":
@@ -266,6 +270,11 @@ class LiveSession:
         self.next_close: pd.Timestamp | None = None  # the real close, from the broker's clock (UTC)
         self.closing = False  # inside the closing window: no new entries, everything the desk owns is closed
         self.ordered: set[str] = set()  # symbols this desk has sent orders for since it started
+        # Symbols another bot may trade in the same account (QQQ). The broker keeps one combined
+        # position per symbol, so for these the desk counts its own shares; if shares that aren't
+        # the desk's show up, it sells only its own and leaves the symbol alone for the day.
+        self.shared = {x for x in SHARED_SYMBOLS if x in self.symbols}
+        self.own: dict[str, float] = {}  # the desk's own net shares in each shared symbol
         # Every decision of the trading day (entries with their reasons, exits with stop/target/
         # end-of-day, orders sent and rejections) is appended to one file per day, so the day can
         # be reviewed after the desk is closed. Warm-start replays are not written.
@@ -375,6 +384,7 @@ class LiveSession:
         r.settled_cash, r.bought_today = desk.portfolio.equity(), 0.0
         r.on_mark(desk.portfolio.equity())  # already down by the daily limit: halted, as it should be
         self.ordered |= set(self.leftovers)
+        self.own.update({x: q for x, q in self.leftovers.items() if x in self.shared})
         self._journal_saved = len(desk.journal)
         log.info("warm start done on %d symbols; monitor live=%s t=%.2f", len(self.symbols), desk.monitor.live,
                  desk.monitor.t_stat)
@@ -503,6 +513,34 @@ class LiveSession:
             did = True
         return did
 
+    def _hand_back_if_shared(self, s: str, h: float, sent: list) -> bool:
+        """For a symbol another bot also trades: True (and the symbol is left alone from now on) when
+        the account holds shares that aren't the desk's. The desk then sells only its own shares."""
+        mine = self.own.get(s, 0)
+        if h == 0 or (mine and h * mine > 0 and abs(h) <= abs(mine)):
+            self.own[s] = h  # everything held is the desk's (an order that was rejected or part-filled)
+            return False
+        outside = h - mine
+        now = str(pd.Timestamp.now(tz="America/New_York").tz_localize(None))
+        if mine:
+            try:
+                self.broker.market_order(s, -mine)
+                sent.append({"time": now, "symbol": s, "event": "ORDER SENT", "qty": -mine})
+            except Exception as e:
+                log.warning("could not sell the desk's own %s (%g): %s", s, mine, e)
+        self.own[s] = 0
+        self.hands_off[s] = outside
+        pos = self.desk.portfolio.get(s)
+        if pos is not None:  # the desk's books: that position is gone
+            self.desk._exit(s, self.desk.portfolio.marks.get(s, pos.entry_price),
+                            pd.Series(dtype=float, name=pd.Timestamp(now)), "shared symbol: another bot is trading it")
+        self.desk.pending_entries.pop(s, None)
+        sent.append({"time": now, "symbol": s, "event": "SHARED", "qty": outside,
+                     "why": f"{outside:g} shares that aren't the desk's appeared; sold only the desk's own "
+                            f"{mine:g} and leaving {s} alone for the rest of the day"})
+        log.warning("%s: %g shares aren't the desk's - sold its own %g, hands off", s, outside, mine)
+        return True
+
     def reconcile(self) -> None:
         """Send every order needed to match the desk's targets. One rejected order never
         blocks the others; a flip from long to short is sent as close-then-open."""
@@ -518,6 +556,10 @@ class LiveSession:
             if s not in self.symbols or s in self.hands_off:
                 continue
             w, h = want.get(s, 0), have.get(s, 0)
+            # Shared symbols first: the account can match the desk's target by chance with shares
+            # that aren't the desk's (the other bot bought the same amount).
+            if s in self.shared and s not in working and self._hand_back_if_shared(s, h, sent):
+                continue
             if w == h:
                 continue
             if s in working:
@@ -536,6 +578,8 @@ class LiveSession:
                 try:
                     self.broker.market_order(s, qty)
                     self.ordered.add(s)
+                    if s in self.shared:
+                        self.own[s] = self.own.get(s, 0) + qty
                     sent.append({"time": str(pd.Timestamp.now(tz="America/New_York").tz_localize(None)),
                                  "symbol": s, "event": "ORDER SENT", "qty": qty})
                     if s in self.leftovers and w == 0:

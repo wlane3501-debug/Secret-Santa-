@@ -4,7 +4,7 @@
 /* global el, fill, $, api, tone */
 window.Battle = (() => {
   let rep = null, timer = null, frame = null, playing = false, upTo = null;
-  const COLORS = ["var(--series-1)", "var(--series-2)", "var(--bt-3)"];
+  const COLORS = ["var(--series-1)", "var(--series-2)", "var(--bt-3)", "var(--bt-4)"];
   const money = (v) => v == null ? "—" : (v < 0 ? "−$" : "+$") + Math.abs(Math.round(v)).toLocaleString();
   const ns = "http://www.w3.org/2000/svg";
   const svgEl = (tag, attrs) => {
@@ -24,7 +24,7 @@ window.Battle = (() => {
   async function start() {
     $("bt-run").disabled = true;
     try {
-      rep = await api("/api/battle", { method: "POST", body: JSON.stringify({ names: ["Zed", "Lux", "Pia"] }) });
+      rep = await api("/api/battle", { method: "POST", body: JSON.stringify({ names: ["Zed", "Lux", "Pia", "James"] }) });
       render(); setTimeout(poll, 2000);
     } catch (e) { alert(e.message); $("bt-run").disabled = false; }
   }
@@ -45,7 +45,7 @@ window.Battle = (() => {
     const btn = $("bt-run");
     btn.disabled = r.status === "running";
     btn.textContent = r.status === "running" ? "Battle running…" : r.status === "done" ? "Run the battle again" : "Start the battle";
-    if (r.status === "never") return el("p", { class: "muted small" }, "Zed, Lux and Pia, the top three stock methods on the Master Scorer's board, each trade every day of the last five years on your watchlist. It downloads about five years of 5-minute prices, one stock at a time, so the first run takes a while (roughly 15 to 40 minutes). The desks keep trading meanwhile.");
+    if (r.status === "never") return el("p", { class: "muted small" }, "Zed, Lux and Pia, the top three stock methods on the Master Scorer's board, and James, the key-level breakout from your video, each trade every day of the last five years on your watchlist and QQQ. It downloads about five years of 5-minute prices, one stock at a time, so the first run takes a while (roughly 15 to 40 minutes). The desks keep trading meanwhile.");
     if (r.status === "error") return el("p", { class: "error" }, r.error);
     if (r.status === "stopped") return el("p", { class: "muted small" }, "The last battle stopped before it finished. Start it again: prices it already downloaded are kept.");
     const n = (r.symbols || []).length, d = (r.done || []).length;
@@ -76,6 +76,8 @@ window.Battle = (() => {
           ? `${s.trades} trades · ${s.win_rate == null ? "—" : s.win_rate + "% won"} · ${s.avg_r >= 0 ? "+" : "−"}${Math.abs(s.avg_r).toFixed(2)}R a trade`
           : `place ${pos + 1} of ${rank.length}`),
         m == null ? el("div", { class: "muted small" }, `Worst drop ${money(-s.worst_drop)} · ${s.winning_months} up months, ${s.losing_months} down`) : null,
+        m == null && s.qqq ? el("div", { class: "small" }, "On QQQ alone: ", el("b", { class: tone(s.qqq.dollars) }, money(s.qqq.dollars)),
+          ` · ${s.qqq.trades} trades · ${s.qqq.win_rate == null ? "—" : s.qqq.win_rate + "% won"}`) : null,
         el("div", { class: "muted small bt-what" }, fi.what));
     }));
   }

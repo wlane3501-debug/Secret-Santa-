@@ -425,3 +425,62 @@ def test_warm_start_takes_todays_risk_limits_from_the_account(tmp_path):
     sess.warm_start()
     r = sess.desk.risk
     assert r.day_start_equity == 103_000.0 and r.halted_for_day  # past the daily loss limit
+
+
+def _qqq_session(held=None):
+    data = market(3)
+    data["QQQ"] = synthetic_market(days=3, seed=99, start_price=400)
+    br = FakeBroker(data, held=held)
+    sess = LiveSession(list(data), broker=br)
+    sess.warm_start()
+    return sess, br
+
+
+def test_desk_trades_qqq_when_the_other_bot_holds_none(monkeypatch):
+    sess, br = _qqq_session()
+    assert sess.shared == {"QQQ"} and "QQQ" not in sess.hands_off
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {"QQQ": 10})
+    sess.reconcile()
+    assert ("QQQ", 10) in br.orders and sess.own["QQQ"] == 10
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {})
+    sess.reconcile()
+    assert br.orders[-1] == ("QQQ", -10) and "QQQ" not in br.held and sess.own["QQQ"] == 0
+
+
+def test_other_bots_qqq_shares_are_never_sold(monkeypatch):
+    sess, br = _qqq_session()
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {"QQQ": 10})
+    sess.reconcile()
+    br.held["QQQ"] += 15  # the other bot buys 15 QQQ in the same account
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {})  # the desk wants out
+    sess.reconcile()
+    assert br.held["QQQ"] == 15  # only the desk's 10 were sold
+    assert sess.hands_off["QQQ"] == 15
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {"QQQ": 20})
+    n = len(br.orders)
+    sess.reconcile()
+    assert len(br.orders) == n  # hands off for the rest of the day
+
+
+def test_other_bot_buying_the_same_amount_is_not_taken_for_the_desks_fill(monkeypatch):
+    sess, br = _qqq_session()
+    br.held["QQQ"] = 10  # the other bot bought 10 after the desk started
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {"QQQ": 10})  # the desk wants 10 too
+    sess.reconcile()
+    assert br.held["QQQ"] == 10 and sess.hands_off["QQQ"] == 10 and not br.orders
+
+
+def test_qqq_held_by_the_other_bot_at_start_is_hands_off():
+    sess, br = _qqq_session(held={"QQQ": 7})
+    assert sess.hands_off == {"QQQ": 7}
+    sess.reconcile()
+    assert br.held["QQQ"] == 7 and not br.orders
+
+
+def test_rejected_qqq_order_is_not_counted_as_the_desks(monkeypatch):
+    sess, br = _qqq_session()
+    monkeypatch.setattr("ai_trader.live.target_positions", lambda desk: {"QQQ": 10})
+    sess.reconcile()
+    br.held.pop("QQQ")  # the broker cancelled it after accepting it
+    sess.reconcile()
+    assert "QQQ" not in sess.hands_off and br.orders[-1] == ("QQQ", 10)  # tries again, as for any stock
