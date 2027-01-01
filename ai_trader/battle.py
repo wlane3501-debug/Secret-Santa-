@@ -325,7 +325,7 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
             if sym == "SPY":
                 c = df["close"]
                 spy_month = c.groupby(c.index.strftime("%Y-%m")).last().to_dict()
-            rep["step"] = f"{sym}: the three methods trade {len(df):,} bars"
+            rep["step"] = f"{sym}: {len(fighters)} fighters trade {len(df):,} bars"
             _write(rep, folder)
             m = A.Market("stocks", {sym: df})
             for f in fighters:
