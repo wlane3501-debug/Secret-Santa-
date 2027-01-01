@@ -104,13 +104,33 @@ def year_bars(broker, sym: str, year: int, folder: Path, start: datetime, now: d
     b = min(datetime(year + 1, 1, 1, tzinfo=timezone.utc), now - timedelta(minutes=30))  # free data: not the last 15 min
     if a >= b:
         return None
-    df = broker.bars([sym], start=a, end=b).get(sym)
+    df = _fetch(broker, sym, a, b)
     if df is None:
         df = pd.DataFrame(columns=["open", "high", "low", "close", "volume"], dtype=float)
     if done:
         path.parent.mkdir(parents=True, exist_ok=True)
         df.to_pickle(path)
     return df
+
+
+PAUSE = 1.0  # seconds between downloads: the desks share Alpaca's ~200 requests a minute
+RETRIES = 8
+
+
+def _fetch(broker, sym: str, a: datetime, b: datetime, sleep=time.sleep) -> pd.DataFrame | None:
+    """broker.bars for one stock, waiting and retrying when Alpaca says too many requests (429)."""
+    for k in range(RETRIES):
+        try:
+            out = broker.bars([sym], start=a, end=b).get(sym)
+            sleep(PAUSE)
+            return out
+        except Exception as e:
+            if "429" not in str(e) or k == RETRIES - 1:
+                raise
+            wait = min(60, 10 * (k + 1))
+            log.warning("%s: Alpaca says too many requests; waiting %d s", sym, wait)
+            sleep(wait)
+    return None
 
 
 def history(broker, sym: str, years: list[int], folder: Path, start: datetime, now: datetime) -> pd.DataFrame | None:

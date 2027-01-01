@@ -107,3 +107,19 @@ def test_battle_records_an_error_instead_of_crashing(tmp_path):
                        now=datetime(2027, 1, 1, tzinfo=timezone.utc))
     assert rep["status"] == "error" and "no data" in rep["error"]
     assert B.latest(tmp_path)["status"] == "error"
+
+
+def test_fetch_waits_and_retries_on_too_many_requests():
+    class Busy(FakeBroker):
+        n = 0
+
+        def bars(self, symbols, start, end):
+            Busy.n += 1
+            if Busy.n < 3:
+                raise RuntimeError("429 Client Error: Too Many Requests")
+            return super().bars(symbols, start, end)
+
+    waits = []
+    a, b = datetime(2025, 1, 1, tzinfo=timezone.utc), datetime(2025, 2, 1, tzinfo=timezone.utc)
+    df = B._fetch(Busy(), "AAA", a, b, sleep=waits.append)
+    assert df is not None and len(df) and waits[:2] == [10, 20]
