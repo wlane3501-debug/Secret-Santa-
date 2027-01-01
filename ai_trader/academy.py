@@ -343,9 +343,15 @@ def simulate(m: Market, recipe: dict) -> tuple[np.ndarray, np.ndarray]:
     rs, days = [], []
     free_from = -1
     o, h, l, c, de = m.o, m.h, m.l, m.c, m.day_end
+    once = bool(recipe.get("once_a_day"))  # only the first signal of each stock-day
+    traded_day = -1
     for i in cand:
         if i < free_from or i + 1 > de[i]:
             continue
+        if once:
+            if de[i] == traded_day:
+                continue
+            traded_day = de[i]
         d = int(sig[i])
         e = o[i + 1]
         dist = stop_atr * m.atr[i]

@@ -484,3 +484,13 @@ def test_rejected_qqq_order_is_not_counted_as_the_desks(monkeypatch):
     br.held.pop("QQQ")  # the broker cancelled it after accepting it
     sess.reconcile()
     assert "QQQ" not in sess.hands_off and br.orders[-1] == ("QQQ", 10)  # tries again, as for any stock
+
+
+def test_qqq_is_released_on_a_new_day_once_the_other_bot_is_flat():
+    sess, br = _qqq_session(held={"QQQ": -16})
+    assert "QQQ" in sess.hands_off
+    sess._release_shared()
+    assert "QQQ" in sess.hands_off  # still held by the other bot
+    br.held.pop("QQQ")
+    sess._release_shared()
+    assert "QQQ" not in sess.hands_off and sess.own["QQQ"] == 0

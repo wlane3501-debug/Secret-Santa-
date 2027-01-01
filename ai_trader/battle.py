@@ -40,12 +40,12 @@ DEFAULT_NAMES = ("Zed", "Lux", "Pia", "James")
 # marks a key level; when price breaks through it he buys (calls on QQQ), then sells in pieces as it
 # runs and keeps a last piece. Tested here on the shares: no options, no futures.
 JAMES = {"id": "guest:james", "name": "James", "by": "Guest (from your video)", "grade": "–",
-         "what": "Key level breakout: buy a break above a level set before the day (sell a break below), "
-                 "mornings only; sell a third at 1R, a third at 2R and the last at 4R or the close, "
+         "what": "Key level breakout: buy the first break above a level set before the day (sell a break "
+                 "below), one trade a day, mornings only; sell a third at 1R, a third at 2R and the last at 4R or the close, "
                  "stop to break-even after the first sale",
          "recipe": {"signals": ["level_break"], "need": 1, "side": "both", "with_trend": False,
                     "min_rel_volume": 0, "start": 1, "stop_before": 30, "stop_atr": 1.5, "rr": 4.0,
-                    "scale": [1.0, 2.0], "hold": 999},
+                    "scale": [1.0, 2.0], "hold": 999, "once_a_day": True},
          "exam": {"trades": None, "win_rate": None, "avg_r": None, "t": None}}
 GUESTS = {"James": JAMES}
 

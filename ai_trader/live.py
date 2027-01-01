@@ -451,6 +451,7 @@ class LiveSession:
         if self._session_day != now.normalize():  # a new trading day
             self._session_day = now.normalize()
             self.closing = self.desk.closing = False
+            self._release_shared()
         if self.next_close is not None and not self.cfg.crypto:
             # Read on every poll, so an early close (1 PM on Christmas Eve) is never missed, even
             # when one clock read fails or the desk started mid-day.
@@ -512,6 +513,22 @@ class LiveSession:
             self.reconcile()
             did = True
         return did
+
+    def _release_shared(self) -> None:
+        """At the start of a trading day, a shared symbol the other bot no longer holds is back in play."""
+        free = [x for x in self.shared if x in self.hands_off]
+        if not free:
+            return
+        try:
+            held = self.broker.positions()
+        except Exception as e:
+            log.warning("could not read positions to release shared symbols: %s", e)
+            return
+        for x in free:
+            if not held.get(x):
+                self.hands_off.pop(x)
+                self.own[x] = 0
+                log.info("%s: the account holds none now - the desk may trade it again today", x)
 
     def _hand_back_if_shared(self, s: str, h: float, sent: list) -> bool:
         """For a symbol another bot also trades: True (and the symbol is left alone from now on) when

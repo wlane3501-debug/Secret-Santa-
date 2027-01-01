@@ -271,3 +271,12 @@ def test_a_scaled_recipe_runs_in_the_simulator():
     r, d = A.simulate(m, {"signals": ["level_break"], "scale": [1.0, 2.0], "rr": 4.0, "stop_atr": 1.5,
                           "start": 1, "stop_before": 30, "hold": 999})
     assert np.isfinite(r).all() and (r <= 4.0).all() and (r >= -1.5).all()
+
+
+def test_once_a_day_takes_only_the_first_signal_of_each_stock_day():
+    m = A.Market("stocks", random_market(2, 40, 5))
+    rec = {"signals": ["ema_cross"], "stop_atr": 1.0, "rr": 1.0, "hold": 3, "start": 1, "stop_before": 3}
+    r_all, d_all = A.simulate(m, rec)
+    r_one, d_one = A.simulate(m, {**rec, "once_a_day": True})
+    assert 0 < len(r_one) < len(r_all)
+    assert len(r_one) <= 2 * 40  # at most one per stock per day
