@@ -86,8 +86,9 @@ def test_full_battle_on_fake_prices(tmp_path):
     for f in b["fighters"]:
         assert len(f["result"]["curve"]) == 25
         assert f["result"]["trades"] > 0
-    dollars = [f["result"]["dollars"] for f in b["fighters"]]
-    assert dollars == sorted(dollars, reverse=True) and b["leader"] == b["fighters"][0]["name"]
+    # 100+ trades first, by money; too few trades to judge after them, by money
+    key = [(f["result"]["trades"] < B.MIN_TRADES, -f["result"]["dollars"]) for f in b["fighters"]]
+    assert key == sorted(key) and b["leader"] == b["fighters"][0]["name"]
     assert [r["year"] for r in b["rounds"]][:2] == ["2025", "2026"]
     assert b["spy"] and b["spy"][0] is not None
     assert B.latest(tmp_path)["status"] == "done"
@@ -123,3 +124,36 @@ def test_fetch_waits_and_retries_on_too_many_requests():
     a, b = datetime(2025, 1, 1, tzinfo=timezone.utc), datetime(2025, 2, 1, tzinfo=timezone.utc)
     df = B._fetch(Busy(), "AAA", a, b, sleep=waits.append)
     assert df is not None and len(df) and waits[:2] == [10, 20]
+
+
+def test_grand_lineup_has_every_classic_the_ai_methods_the_academy_and_james():
+    f = B.grand_lineup(board())
+    from ai_trader import academy as A
+    groups = [x["group"] for x in f]
+    assert groups.count("Classic") == len(A.CATALOG) >= 45
+    assert groups.count("AI") == len(B.AI_METHODS) == 13
+    assert [x["name"] for x in f if x["group"] == "Academy"] == ["Zed", "Lux", "Pia"]
+    assert f[-1]["name"] == "James"
+    assert len({x["id"] for x in f}) == len(f)  # every fighter distinct
+    for x in f:  # every recipe only uses signals the Academy knows
+        assert all(k in A.CATALOG for k in x["recipe"]["signals"])
+
+
+def test_verdict_needs_money_steadiness_and_a_real_edge():
+    base = {"trades": 500, "dollars": 5000.0, "t": 2.5, "up_years": 4}
+    assert B.verdict(base, 5) == "Passed"
+    assert B.verdict({**base, "up_years": 3}, 5) == "Close"
+    assert B.verdict({**base, "t": 1.2}, 5) == "Close"
+    assert B.verdict({**base, "dollars": -1.0}, 5) == "Failed"
+    assert B.verdict({**base, "trades": 40}, 5) == "Too few trades"
+
+
+def test_grand_battle_runs_on_fake_prices(tmp_path):
+    now = datetime(2026, 12, 31, 20, tzinfo=timezone.utc)
+    rep = B.run_battle(["SPY", "QQQ"], B.grand_lineup(board()), broker=FakeBroker(), folder=tmp_path, years=1, now=now)
+    assert rep["status"] == "done", rep.get("error")
+    b = rep["board"]
+    assert len(b["fighters"]) == len(B.grand_lineup(board()))
+    assert set(b["best_of_group"]) == {"Classic", "AI", "Academy", "Guest"}
+    assert all("verdict" in f["result"] and "recipe" not in f for f in b["fighters"])
+    assert isinstance(b["passed"], list)

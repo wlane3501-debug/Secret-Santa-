@@ -45,6 +45,43 @@ COST_BPS = {"stocks": 3.0, "crypto": 30.0}  # per side: slippage (+ Alpaca's cry
 # ---------------------------------------------------------------------------------------------
 
 
+def _daily_levels(f: pd.DataFrame) -> None:
+    """Levels day traders mark before the open, from earlier days only: yesterday's high, low and
+    close, the floor-trader pivots, a narrow-range day (Crabel's NR7), the 5- and 15-minute opening
+    ranges, the first half hour's move, and a few more indicators the classic methods use."""
+    g = f.groupby("session")
+    d = g.agg(h=("high", "max"), l=("low", "min"), c=("close", "last"), o=("open", "first"))
+    prev = d.shift(1)
+    rng = d["h"] - d["l"]
+    nr7 = (rng <= rng.rolling(7, min_periods=7).min()).shift(1)
+    piv = (prev["h"] + prev["l"] + prev["c"]) / 3
+    trend20 = np.sign(prev["c"] - d["c"].rolling(20, min_periods=10).mean().shift(1))
+    day = f["session"]
+    f["pdh"], f["pdl"], f["pdc"] = day.map(prev["h"]), day.map(prev["l"]), day.map(prev["c"])
+    f["piv"], f["r1"], f["s1"] = day.map(piv), day.map(2 * piv - prev["l"]), day.map(2 * piv - prev["h"])
+    f["nr7"] = day.map(nr7.astype(float)).fillna(0)
+    f["trend20"] = day.map(trend20).fillna(0)
+    f["day_open"] = g["open"].transform("first")
+    bar = f["bar_of_day"]
+    for name, n in (("or1", 1), ("or3", 3)):  # 5- and 15-minute opening ranges, once formed
+        hi = g["high"].cummax().where(bar == n - 1).groupby(day).ffill()
+        lo = g["low"].cummin().where(bar == n - 1).groupby(day).ffill()
+        f[name + "_high"], f[name + "_low"] = hi.where(bar >= n - 1), lo.where(bar >= n - 1)
+    first30 = (f["close"] / f["day_open"] - 1).where(bar == 5).groupby(day).ffill()
+    f["first30"] = first30.where(bar >= 5)
+    c = f["close"]
+    delta = c.diff()
+    up, dn = delta.clip(lower=0).ewm(alpha=1 / 2, adjust=False).mean(), (-delta.clip(upper=0)).ewm(alpha=1 / 2, adjust=False).mean()
+    f["rsi2"] = 100 - 100 / (1 + up / dn.replace(0, np.nan))
+    lo14, hi14 = f["low"].rolling(14).min(), f["high"].rolling(14).max()
+    f["stoch_k"] = 100 * (c - lo14) / (hi14 - lo14).replace(0, np.nan)
+    f["stoch_d"] = f["stoch_k"].rolling(3).mean()
+    f["ema200"] = c.ewm(span=200, adjust=False).mean()
+    e20 = c.ewm(span=20, adjust=False).mean()
+    f["kc_up"], f["kc_dn"] = e20 + 2 * f["atr"], e20 - 2 * f["atr"]
+    f["prev_open"], f["prev_close"] = f["open"].shift(1), c.shift(1)
+
+
 class Market:
     def __init__(self, name: str, data: dict[str, pd.DataFrame]):
         self.name = name
@@ -79,6 +116,7 @@ class Market:
             day_key = pd.Series([str(pd.Timestamp(d).date()) for d in f["session"]], index=f.index)
             f["lvl_up"] = day_key.map(lv["lvl_up"]).astype(float)
             f["lvl_dn"] = day_key.map(lv["lvl_dn"]).astype(float)
+            _daily_levels(f)
             f["sym"] = sym
             frames.append(f)
         if not frames:
@@ -270,6 +308,131 @@ def s_level_bounce(m, p):
     return _sig((lo <= dn + near) & (c > dn + near), (hi >= up - near) & (c < up - near))
 
 
+# -- more of the classics: what Wall Street desks and day traders use ---------------------------
+
+def s_pdh_break(m, p):
+    # Previous day's high/low breakout
+    c = m.c
+    return _sig(_cross_up(c, m.x("pdh")), _cross_up(-c, -m.x("pdl")))
+
+
+def s_red_to_green(m, p):
+    # Red-to-green: a stock that opened below yesterday's close climbs through it (and the mirror)
+    c, pdc, o = m.c, m.x("pdc"), m.x("day_open")
+    return _sig((o < pdc) & _cross_up(c, pdc), (o > pdc) & _cross_up(-c, -pdc))
+
+
+def s_pivot_break(m, p):
+    c = m.c
+    return _sig(_cross_up(c, m.x("r1")), _cross_up(-c, -m.x("s1")))
+
+
+def s_pivot_fade(m, p):
+    # Pivot reversal: a poke through R1/S1 that closes back inside
+    c, hi, lo, r1, s1 = m.c, m.h, m.l, m.x("r1"), m.x("s1")
+    return _sig((lo < s1) & (c > s1), (hi > r1) & (c < r1))
+
+
+def s_orb5(m, p):
+    c = m.c
+    return _sig(_cross_up(c, m.x("or1_high")), _cross_up(-c, -m.x("or1_low")))
+
+
+def s_orb15(m, p):
+    c = m.c
+    return _sig(_cross_up(c, m.x("or3_high")), _cross_up(-c, -m.x("or3_low")))
+
+
+def s_nr7_orb(m, p):
+    # Crabel: after the narrowest day of the last seven, trade the opening range breakout
+    n = m.x("nr7") > 0
+    s = s_orb(m, p)
+    return np.where(n, s, 0).astype(np.int8)
+
+
+def s_keltner(m, p):
+    c = m.c
+    return _sig(_cross_up(c, m.x("kc_up")), _cross_up(-c, -m.x("kc_dn")))
+
+
+def s_stoch_cross(m, p):
+    k, d = m.x("stoch_k"), m.x("stoch_d")
+    return _sig(_cross_up(k, d) & (d < 20), _cross_up(-k, -d) & (d > 80))
+
+
+def s_rsi2(m, p):
+    # Connors RSI(2): buy a sharp dip above the long average, sell a sharp pop below it
+    r, c, e = m.x("rsi2"), m.c, m.x("ema200")
+    return _sig((r < 5) & (c > e), (r > 95) & (c < e))
+
+
+def s_ema200(m, p):
+    c, e = m.c, m.x("ema200")
+    return _sig(_cross_up(c, e), _cross_up(-c, -e))
+
+
+def s_first_pullback(m, p):
+    # Bull flag: on a strong day, the first dip to the 9 EMA that turns back up (and the mirror)
+    z, c, ef, pc, bar = m.x("day_z"), m.c, m.x("ema_fast"), m.x("prev_close"), m.bar
+    touch = np.abs(m.l - ef) < 0.2 * m.atr
+    touch_s = np.abs(m.h - ef) < 0.2 * m.atr
+    ok = bar >= 12
+    return _sig(ok & (z > 1.5) & touch & (c > pc), ok & (z < -1.5) & touch_s & (c < pc))
+
+
+def s_opening_reversal(m, p):
+    # At 10:30, fade a strong first half hour that has already lost VWAP
+    f30, c, v, bar = m.x("first30"), m.c, m.x("vwap"), m.bar
+    at = bar == 12
+    big = np.abs(f30) > 2 * m.x("rv") * np.sqrt(6)
+    return _sig(at & big & (f30 < 0) & (c > v), at & big & (f30 > 0) & (c < v))
+
+
+def s_gap_fill(m, p):
+    # A small opening gap drifts back toward yesterday's close
+    g, bar = m.x("gap"), m.bar
+    at = bar == 6  # 10:00, like the other gap methods
+    small = (np.abs(g) > 0.5) & (np.abs(g) < 2)
+    return _sig(at & small & (g < 0), at & small & (g > 0))
+
+
+def s_engulfing(m, p):
+    # Engulfing candle at a new low/high of the day
+    o, c, po, pc = m.o, m.c, m.x("prev_open"), m.x("prev_close")
+    bull = (pc < po) & (o <= pc) & (c > po) & (m.l <= m.x("day_lo"))
+    bear = (pc > po) & (o >= pc) & (c < po) & (m.h >= m.x("day_hi"))
+    return _sig(bull, bear)
+
+
+def s_vwap_reclaim(m, p):
+    # Opened weak, then takes back VWAP on heavy volume (and the mirror)
+    c, v, o, rv = m.c, m.x("vwap"), m.x("day_open"), m.x("rel_volume")
+    return _sig((o < v) & _cross_up(c, v) & (rv > 1.5), (o > v) & _cross_up(-c, -v) & (rv > 1.5))
+
+
+def s_last_half_hour(m, p):
+    # Intraday momentum (Gao, Han, Li and Zhou, 2018): the first half hour's direction tends to
+    # repeat in the last half hour. Enters at 15:25, held to the close.
+    f30, left = m.x("first30"), m.left
+    at = left == 7
+    return _sig(at & (f30 > 0), at & (f30 < 0))
+
+
+def s_failed_break(m, p):
+    # A break of yesterday's high that fails within 3 bars: short it (and the mirror)
+    c, hi, lo, pdh, pdl = m.c, m.h, m.l, m.x("pdh"), m.x("pdl")
+    was_above = (np.roll(hi, 1) > pdh) | (np.roll(hi, 2) > pdh) | (np.roll(hi, 3) > pdh)
+    was_below = (np.roll(lo, 1) < pdl) | (np.roll(lo, 2) < pdl) | (np.roll(lo, 3) < pdl)
+    return _sig(was_below & (c > pdl) & (np.roll(c, 1) <= pdl), was_above & (c < pdh) & (np.roll(c, 1) >= pdh))
+
+
+def s_daily_trend_orb(m, p):
+    # Opening range breakout only in the direction of the 20-day trend
+    t = m.x("trend20")
+    s = s_orb(m, p)
+    return np.where(((s > 0) & (t > 0)) | ((s < 0) & (t < 0)), s, 0).astype(np.int8)
+
+
 # key: (name, what it does, function, family)
 CATALOG: dict[str, tuple[str, str, callable, str]] = {
     "orb": ("Opening range breakout", "Trade the break of the first 30 minutes' high or low", s_orb, "breakout"),
@@ -298,6 +461,25 @@ CATALOG: dict[str, tuple[str, str, callable, str]] = {
     "level_break": ("Key level breakout", "Follow a break through a price the last 30 days turned at 3+ times", s_level_break, "breakout"),
     "level_bounce": ("Key level bounce", "Buy a dip that holds a 30-day floor (sell a stall at a ceiling)", s_level_bounce, "reversion"),
     "squeeze": ("Volatility squeeze", "After a quiet stretch, follow the first big bar", s_squeeze, "breakout"),
+    "pdh_break": ("Yesterday's high/low break", "Follow a break of yesterday's high or low", s_pdh_break, "breakout"),
+    "red_to_green": ("Red to green", "A stock that opened below yesterday's close climbs through it (and the mirror)", s_red_to_green, "flow"),
+    "pivot_break": ("Floor pivot breakout", "Follow a break of the classic R1/S1 pivots", s_pivot_break, "breakout"),
+    "pivot_fade": ("Floor pivot reversal", "Fade a poke through R1/S1 that closes back inside", s_pivot_fade, "reversion"),
+    "orb5": ("5-minute opening range breakout", "Trade the break of the first 5 minutes' high or low", s_orb5, "breakout"),
+    "orb15": ("15-minute opening range breakout", "Trade the break of the first 15 minutes' high or low", s_orb15, "breakout"),
+    "nr7_orb": ("NR7 breakout (Crabel)", "After the narrowest day in seven, trade the opening range break", s_nr7_orb, "breakout"),
+    "keltner": ("Keltner channel breakout", "Follow a close outside the 20-EMA +/- 2 ATR channel", s_keltner, "breakout"),
+    "stoch_cross": ("Stochastic cross", "Buy %K crossing up through %D under 20, sell the mirror over 80", s_stoch_cross, "reversion"),
+    "rsi2": ("Connors RSI(2)", "Buy RSI(2) under 5 above the 200 EMA, sell over 95 below it", s_rsi2, "reversion"),
+    "ema200": ("200 EMA cross", "Follow price crossing the 200-bar average", s_ema200, "trend"),
+    "first_pullback": ("First pullback (bull flag)", "On a strong day, buy the first dip to the 9 EMA that turns up", s_first_pullback, "trend"),
+    "opening_reversal": ("Opening reversal", "At 10:30, fade a strong first half hour that lost VWAP", s_opening_reversal, "reversion"),
+    "gap_fill": ("Gap fill", "A small opening gap drifts back toward yesterday's close", s_gap_fill, "reversion"),
+    "engulfing": ("Engulfing candle", "Follow an engulfing candle at a new low or high of the day", s_engulfing, "reversion"),
+    "vwap_reclaim": ("VWAP reclaim", "Opened weak, then takes back VWAP on heavy volume", s_vwap_reclaim, "flow"),
+    "last_half_hour": ("Intraday momentum (last half hour)", "At 3:25, follow the first half hour's direction into the close", s_last_half_hour, "clock"),
+    "failed_break": ("Failed breakout", "Fade a break of yesterday's high or low that fails within 15 minutes", s_failed_break, "reversion"),
+    "trend_orb": ("Trend-filtered ORB", "Opening range breakout only with the 20-day trend", s_daily_trend_orb, "breakout"),
 }
 
 DEFAULT_EXIT = {"stop_atr": 1.5, "rr": 2.0, "hold": 24, "start": 6, "stop_before": 6}

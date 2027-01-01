@@ -49,6 +49,87 @@ JAMES = {"id": "guest:james", "name": "James", "by": "Guest (from your video)", 
          "exam": {"trades": None, "win_rate": None, "avg_r": None, "t": None}}
 GUESTS = {"James": JAMES}
 
+# -- The Grand Battle: every classic method, and methods the AI designed ----------------------
+
+# Timing that fits how each classic is actually traded (the rest: from 9:35, out by 3:30).
+_ONCE = {"orb", "orb5", "orb15", "nr7_orb", "trend_orb", "pdh_break", "red_to_green", "pivot_break",
+         "level_break", "gap_go", "gap_fade", "gap_fill", "opening_drive", "opening_reversal", "late_momentum",
+         "last_half_hour", "failed_break", "vwap_reclaim"}
+_TIMING = {"last_half_hour": {"stop_before": 1, "rr": 10.0, "hold": 999},
+           "late_momentum": {"stop_before": 1, "rr": 10.0, "hold": 999}}
+
+
+def classic_fighters() -> list[dict]:
+    """Every method in the Academy's catalog, traded alone with plain exits: stop 1.5 ATR,
+    target 2R, out within two hours or by the close."""
+    out = []
+    for key, (name, what, _fn, family) in A.CATALOG.items():
+        rec = {"signals": [key], "need": 1, "side": "both", "start": 1, "stop_before": 6,
+               "stop_atr": 1.5, "rr": 2.0, "hold": 24, **_TIMING.get(key, {})}
+        if key in _ONCE:
+            rec["once_a_day"] = True
+        out.append({"id": f"classic:{key}", "name": name, "group": "Classic", "by": f"Classic ({family})",
+                    "what": what, "recipe": rec, "grade": "–"})
+    return out
+
+
+# Methods the AI designed for this battle, written down before seeing any five-year results.
+# Each leans on an effect with published evidence or a well-reasoned market habit, and on filters
+# that cut the trades the plain versions lose on. None is promised to make money: the battle decides.
+AI_METHODS = [
+    ("Stocks-in-play ORB", "5-minute opening range break, only on heavy volume, held to the close with a tight stop "
+     "(after Zarattini, Barbon and Aziz, 2023)",
+     {"signals": ["orb5"], "min_rel_volume": 2.0, "stop_atr": 1.0, "rr": 10.0, "hold": 999, "start": 1,
+      "stop_before": 2, "once_a_day": True}),
+    ("Last-half-hour momentum", "At 3:20, follow the first half hour's direction into the close (Gao et al., 2018)",
+     {"signals": ["last_half_hour"], "stop_atr": 2.0, "rr": 10.0, "hold": 999, "start": 1, "stop_before": 1,
+      "once_a_day": True}),
+    ("Trend-day VWAP pullback", "After 10:30, on a day already moving strongly, buy the dip to the 9 EMA above VWAP "
+     "(sell the mirror); sell a half at 1.5R",
+     {"signals": ["vwap_pullback"], "with_trend": True, "stop_atr": 1.0, "rr": 3.0, "scale": [1.5], "hold": 999,
+      "start": 12, "stop_before": 6}),
+    ("Failed-breakout fade", "A break of yesterday's high that fails within 15 minutes is faded, back into the range",
+     {"signals": ["failed_break"], "stop_atr": 1.0, "rr": 2.0, "hold": 24, "start": 3, "stop_before": 6, "once_a_day": True}),
+    ("Small-gap fill", "A small opening gap (not news-sized) drifts back to yesterday's close",
+     {"signals": ["gap_fill"], "stop_atr": 1.5, "rr": 1.5, "hold": 36, "start": 1, "stop_before": 6, "once_a_day": True}),
+    ("NR7 trend breakout", "After a quiet day, trade the opening range break only with today's move",
+     {"signals": ["nr7_orb"], "with_trend": True, "stop_atr": 1.5, "rr": 3.0, "scale": [1.0], "hold": 999,
+      "start": 6, "stop_before": 6, "once_a_day": True}),
+    ("Confirmed level break", "Yesterday's high or low broken on 1.5x volume with the day's move; sell in thirds",
+     {"signals": ["pdh_break"], "with_trend": True, "min_rel_volume": 1.5, "stop_atr": 1.5, "rr": 4.0,
+      "scale": [1.0, 2.0], "hold": 999, "start": 1, "stop_before": 12, "once_a_day": True}),
+    ("Dip in a strong day", "RSI(2) flush against a day that is already strongly up (or the mirror): a quick snap back",
+     {"signals": ["rsi2"], "with_trend": True, "stop_atr": 1.5, "rr": 1.5, "hold": 12, "start": 12, "stop_before": 6}),
+    ("Power hour trend", "Two hours before the close, join a trend day on rising volume and hold to the bell",
+     {"signals": ["late_momentum"], "min_rel_volume": 1.2, "stop_atr": 1.5, "rr": 10.0, "hold": 999, "start": 1,
+      "stop_before": 1, "once_a_day": True}),
+    ("Opening reversal", "At 10:30, fade a big first half hour that has already lost VWAP",
+     {"signals": ["opening_reversal"], "stop_atr": 1.0, "rr": 2.5, "hold": 999, "start": 12, "stop_before": 6,
+      "once_a_day": True}),
+    ("Squeeze with the trend", "After a quiet stretch, follow the first big bar or Keltner break, only with the day",
+     {"signals": ["squeeze", "keltner"], "need": 1, "with_trend": True, "stop_atr": 1.5, "rr": 3.0, "scale": [1.0],
+      "hold": 48, "start": 6, "stop_before": 6}),
+    ("Pivot magnet", "A poke through R1/S1 that closes back inside is faded toward the pivot",
+     {"signals": ["pivot_fade"], "stop_atr": 1.0, "rr": 1.5, "hold": 24, "start": 6, "stop_before": 6}),
+    ("Red-to-green on volume", "Through yesterday's close on 1.5x volume with the day's move; sell in halves",
+     {"signals": ["red_to_green"], "with_trend": True, "min_rel_volume": 1.5, "stop_atr": 1.5, "rr": 3.0,
+      "scale": [1.5], "hold": 999, "start": 1, "stop_before": 6, "once_a_day": True}),
+]
+
+
+def ai_fighters() -> list[dict]:
+    out = []
+    for i, (name, what, rec) in enumerate(AI_METHODS, 1):
+        out.append({"id": f"ai:{i}", "name": name, "group": "AI", "by": "Designed by the AI", "what": what,
+                    "recipe": {"need": 1, "side": "both", **rec}, "grade": "–"})
+    return out
+
+
+def grand_lineup(board: list[dict]) -> list[dict]:
+    """Every classic, every AI method, the Academy's top three and James."""
+    academy = [dict(f, group="Academy") for f in pick_fighters(board, ("Zed", "Lux", "Pia"), n=3)]
+    return classic_fighters() + ai_fighters() + academy + [dict(JAMES, group="Guest")]
+
 
 def _write(rep: dict, folder: Path) -> None:
     folder.mkdir(parents=True, exist_ok=True)
@@ -169,12 +250,32 @@ def summary(trades: list[tuple[str, float]], months: list[str]) -> dict:
             "losing_months": sum(1 for m in months if by_month.get(m, 0) < 0)}
 
 
+MIN_TRADES = 100
+
+
+def verdict(s: dict, n_years: int) -> str:
+    """Passed: made money overall and in at least 4 of every 5 years, with an edge that chance
+    rarely produces (t >= 2) over 100+ trades. Close: made money but not steadily. Failed: lost."""
+    if s["trades"] < MIN_TRADES:
+        return "Too few trades"
+    if s["dollars"] <= 0:
+        return "Failed"
+    steady = s["up_years"] >= max(1, round(0.8 * n_years))
+    return "Passed" if steady and s["t"] >= 2 else "Close"
+
+
 def standings(fighters: list[dict], trades: dict[str, list], months: list[str], spy: list[float] | None) -> dict:
     rows = []
     for f in fighters:
         s = summary(trades[f["id"]], months)
-        rows.append({**f, "result": s})
-    rows.sort(key=lambda x: -x["result"]["dollars"])
+        s["up_years"] = sum(1 for y in s["years"].values() if y["dollars"] > 0)
+        s["verdict"] = verdict(s, len(s["years"]))
+        rows.append({k: v for k, v in f.items() if k != "recipe"} | {"result": s})
+    # Fighters with too few trades to judge go below everyone with a real record.
+    rows.sort(key=lambda x: (x["result"]["trades"] < MIN_TRADES, -x["result"]["dollars"]))
+    group_best: dict[str, str] = {}
+    for x in rows:  # best of each group: Classic, AI, Academy, Guest
+        group_best.setdefault(x.get("group") or "Academy", x["name"])
     years = sorted({y for x in rows for y in x["result"]["years"]})
     rounds = []
     for y in years:
@@ -182,7 +283,8 @@ def standings(fighters: list[dict], trades: dict[str, list], months: list[str], 
         best = max(res, key=lambda t: t[1])
         rounds.append({"year": y, "results": dict(res), "winner": best[0] if best[1] != 0 else None})
     wins = {x["name"]: sum(1 for r_ in rounds if r_["winner"] == x["name"]) for x in rows}
-    return {"fighters": rows, "months": months, "rounds": rounds, "round_wins": wins,
+    return {"fighters": rows, "months": months, "rounds": rounds, "round_wins": wins, "best_of_group": group_best,
+            "passed": [x["name"] for x in rows if x["result"]["verdict"] == "Passed"],
             "leader": rows[0]["name"] if rows and rows[0]["result"]["trades"] else None, "spy": spy}
 
 
@@ -250,11 +352,11 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
 
 
 def main(names: list[str] | None = None) -> dict:
-    """Pick the fighters from the Academy's latest report and run the battle on the watchlist."""
+    """The Grand Battle on the watchlist (or only the named fighters)."""
     from .__main__ import parse_symbols
 
     board = A.latest().get("leaderboard") or []
-    fighters = pick_fighters(board, tuple(names) if names else DEFAULT_NAMES)
+    fighters = pick_fighters(board, tuple(names)) if names else grand_lineup(board)
     if not fighters:
         rep = {"status": "error", "error": "The Academy has no stock methods yet: run a class session first."}
         _write(rep, BATTLE_DIR)

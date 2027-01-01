@@ -146,5 +146,5 @@ class Battle:
             raise RuntimeError("The battle is already running")
         from ..battle import BATTLE_DIR
 
-        self.proc = _spawn([sys.executable, "-m", "ai_trader", "battle", "--names", ",".join(names)],
+        self.proc = _spawn([sys.executable, "-m", "ai_trader", "battle"] + (["--names", ",".join(names)] if names else []),
                            log=BATTLE_DIR / "battle.log")

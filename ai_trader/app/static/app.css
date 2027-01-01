@@ -12,6 +12,8 @@
   --series-1: #257de0;
   --bt-3: #00b894;
   --bt-4: #f2a600;
+  --bt-5: #ee7fac;
+  --bt-7: #6a4ce2;
   --track: #e6eef9;
   --good: #0aac23;
   --good-text: #006c10;
@@ -42,6 +44,8 @@
   --series-1: #338ced;
   --bt-3: #00a888;
   --bt-4: #d28e05;
+  --bt-5: #e24d8b;
+  --bt-7: #9887ef;
   --series-2: #e76624;
   --track: #1b2633;
   --good-text: #2fd15a;
@@ -1066,3 +1070,11 @@ tr.ac-champ td { background: rgba(255, 200, 60, .07); }
 .bt-verdict { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--series-1) 10%, transparent); margin-bottom: 8px; }
 td.bt-win { font-weight: 700; }
 .bt-scroll { overflow-x: auto; }
+.bt-rest { fill: none; stroke: var(--text-secondary); stroke-width: 1; opacity: .18; }
+.bt-row { cursor: pointer; }
+.bt-row:hover, .bt-row:focus-visible { background: color-mix(in srgb, var(--text-secondary) 8%, transparent); }
+.bt-row.on td:first-child { box-shadow: inset 3px 0 0 var(--c); }
+.bt-board .chip { margin-left: 6px; }
+.bt-chip { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.bt-x { margin-left: auto; border: 0; background: none; color: var(--text-secondary); font-size: 18px; line-height: 1; cursor: pointer; padding: 0 4px; }
+.bt-crown { margin-left: 4px; }

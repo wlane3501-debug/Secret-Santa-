@@ -153,7 +153,7 @@ def main(argv=None) -> None:
     ac.add_argument("--generations", type=int, default=25)
     ac.add_argument("-v", "--verbose", action="store_true")
     bat = sub.add_parser("battle", help="the Academy's top stock methods, head to head on five years of real prices")
-    bat.add_argument("--names", default="Zed,Lux,Pia,James", help="who fights (default: Zed,Lux,Pia,James)")
+    bat.add_argument("--names", default="", help="only these fighters, e.g. Zed,Lux,Pia,James (default: the Grand Battle, every method)")
     bat.add_argument("-v", "--verbose", action="store_true")
 
     lab = sub.add_parser("lab", help="test strategy changes on months of real prices (run overnight/weekends)")
