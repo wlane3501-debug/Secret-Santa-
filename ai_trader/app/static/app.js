@@ -113,7 +113,7 @@ function setTab(name) {
   if (state) render(state);
   if (name === "backtest") pollBacktest();
   if (name === "lab") Desk.pollLab();
-  if (name === "academy") Academy.poll();
+  if (name === "academy") { Academy.poll(); Battle.poll(); }
   if (name === "kalshi") Kalshi.poll();
   if (name === "analysts") Analysts.poll();
   if (name === "consumer" || name === "housing") Desk.pollIntel();

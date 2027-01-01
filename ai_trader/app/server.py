@@ -133,6 +133,23 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
             rep["status"] = "stopped"  # the run ended without finishing (closed or crashed)
         return JSONResponse(clean(rep))
 
+    async def battle(request: Request):
+        from ..battle import latest
+        if request.method == "POST":
+            try:
+                body = await request.json()
+            except ValueError:
+                body = {}
+            names = [str(n)[:20] for n in (body.get("names") or ["Zed", "Lux", "Pia"])][:3]
+            try:
+                runner.battle.start(names)
+            except (RuntimeError, OSError) as e:
+                return JSONResponse({"error": str(e)}, status_code=409)
+        rep = latest()
+        if rep.get("status") == "running" and not runner.battle.running():
+            rep["status"] = "stopped"
+        return JSONResponse(clean(rep))
+
     async def nightly(request: Request):
         from ..nightly import latest
         return JSONResponse(clean(latest()))
@@ -205,6 +222,7 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
         Route("/api/result", guard(result)),
         Route("/api/balances", guard(balances)),
         Route("/api/academy", guard(academy), methods=["GET", "POST"]),
+        Route("/api/battle", guard(battle), methods=["GET", "POST"]),
         Route("/api/kalshi", guard(kalshi)),
         Route("/api/lab", guard(lab), methods=["GET", "POST"]),
         Route("/api/forward", guard(forward)),

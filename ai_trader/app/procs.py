@@ -119,3 +119,32 @@ class Academy:
         from ..academy import ACADEMY_DIR
 
         self.proc = _spawn([sys.executable, "-m", "ai_trader", "academy"], log=ACADEMY_DIR / "academy.log")
+
+
+class Battle:
+    """The Five-Year Battle, run as its own program (it downloads years of prices)."""
+
+    def __init__(self):
+        self.proc: subprocess.Popen | None = None
+
+    def running(self) -> bool:
+        if self.proc is not None and self.proc.poll() is None:
+            return True
+        from ..battle import latest
+
+        rep = latest()
+        if rep.get("status") == "running" and rep.get("started"):
+            try:
+                age = time.time() - time.mktime(time.strptime(rep["started"], "%Y-%m-%dT%H:%M:%S"))
+                return age < 4 * 3600 and self.proc is None  # started by someone else, still fresh
+            except ValueError:
+                return False
+        return False
+
+    def start(self, names: list[str]) -> None:
+        if self.running():
+            raise RuntimeError("The battle is already running")
+        from ..battle import BATTLE_DIR
+
+        self.proc = _spawn([sys.executable, "-m", "ai_trader", "battle", "--names", ",".join(names)],
+                           log=BATTLE_DIR / "battle.log")

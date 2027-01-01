@@ -10,6 +10,7 @@
   --border: #e3e3e0;
   --grid: #ececea;
   --series-1: #257de0;
+  --bt-3: #00b894;
   --track: #e6eef9;
   --good: #0aac23;
   --good-text: #006c10;
@@ -38,6 +39,7 @@
   --border: #262b33;
   --grid: #20252c;
   --series-1: #338ced;
+  --bt-3: #00a888;
   --series-2: #e76624;
   --track: #1b2633;
   --good-text: #2fd15a;
@@ -1034,3 +1036,31 @@ tr.ac-champ td { background: rgba(255, 200, 60, .07); }
 .bal-name { font-size: 12px; opacity: .75; }
 .bal-v { font-size: 17px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bal.total { border-color: rgba(255, 200, 60, .45); background: rgba(255, 200, 60, .06); }
+
+/* Five-Year Battle */
+.bt-progress { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin: 6px 0; }
+.bt-progress span { display: block; height: 100%; background: var(--series-1); transition: width .6s; }
+.bt-fighters { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin: 12px 0; }
+@media (max-width: 700px) { .bt-fighters { grid-template-columns: 1fr; } }
+.bt-fighter { border: 1px solid var(--border); border-top: 4px solid var(--c); border-radius: 10px; padding: 10px 12px; transition: box-shadow .3s, transform .3s; }
+.bt-fighter.lead { box-shadow: 0 0 0 2px color-mix(in srgb, var(--c) 45%, transparent); transform: translateY(-2px); }
+.bt-f-head { display: flex; align-items: center; gap: 8px; }
+.bt-crown { margin-left: auto; }
+.bt-swatch { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); margin-right: 4px; }
+.bt-money { font-size: 1.6rem; font-weight: 700; margin: 4px 0; }
+.bt-what { margin-top: 6px; }
+.bt-race-box { position: relative; }
+.bt-race { width: 100%; height: auto; display: block; touch-action: pan-y; }
+.bt-grid { stroke: var(--grid); stroke-width: 1; }
+.bt-zero { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 2 3; }
+.bt-axis { fill: var(--text-secondary); font-size: 11px; }
+.bt-label { fill: var(--text-primary); font-size: 12px; font-weight: 600; }
+.bt-spy { fill: none; stroke: var(--text-secondary); stroke-width: 1.5; stroke-dasharray: 5 4; opacity: .7; }
+.bt-dot { stroke: var(--card); stroke-width: 2; }
+.bt-hair { stroke: var(--text-secondary); stroke-width: 1; }
+.bt-tip { position: absolute; top: 8px; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; font-size: 12px; pointer-events: none; min-width: 130px; box-shadow: 0 4px 14px rgba(0,0,0,.18); }
+.bt-controls { margin: 8px 0; }
+.bt-clock { display: flex; align-items: center; gap: 8px; font-size: 1.2rem; }
+.bt-verdict { padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--series-1) 10%, transparent); margin-bottom: 8px; }
+td.bt-win { font-weight: 700; }
+.bt-scroll { overflow-x: auto; }

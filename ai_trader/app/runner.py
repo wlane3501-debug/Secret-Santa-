@@ -115,10 +115,11 @@ class DeskRunner:
         self.crowd = CrowdWatch()
         self._crowd_thread = None
         self._intel_thread: threading.Thread | None = None
-        from .procs import Academy, Peer
+        from .procs import Academy, Battle, Peer
 
         self.peer = Peer("crypto" if self.cfg.crypto else "stocks", None, None)  # set by the CLI
         self.academy = Academy()
+        self.battle = Battle()
         self.kalshi = None  # the Kalshi paper bot, when the CLI turns it on (--kalshi)
         from ..sentinel import Sentinel, claude_diagnoser
 

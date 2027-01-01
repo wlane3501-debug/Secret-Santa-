@@ -152,6 +152,9 @@ def main(argv=None) -> None:
     ac = sub.add_parser("academy", help="classrooms of AI students test and invent day-trading methods")
     ac.add_argument("--generations", type=int, default=25)
     ac.add_argument("-v", "--verbose", action="store_true")
+    bat = sub.add_parser("battle", help="the Academy's top stock methods, head to head on five years of real prices")
+    bat.add_argument("--names", default="Zed,Lux,Pia", help="which Academy students fight (default: Zed,Lux,Pia)")
+    bat.add_argument("-v", "--verbose", action="store_true")
 
     lab = sub.add_parser("lab", help="test strategy changes on months of real prices (run overnight/weekends)")
     lab.add_argument("--symbols-file", help="stock watchlist (default: watchlist.txt next to the desk)")
@@ -210,6 +213,12 @@ def main(argv=None) -> None:
         rep = run_academy(generations=args.generations)
         print(f"Academy {rep['status']}: {len(rep.get('leaderboard', []))} methods ranked, "
               f"{len(rep.get('recommended', []))} recommended")
+        return
+    if args.cmd == "battle":
+        from .battle import main as battle_main
+
+        rep = battle_main([n.strip() for n in args.names.split(",") if n.strip()])
+        print(f"Battle {rep['status']}: leader {rep.get('board', {}).get('leader')}")
         return
     if args.cmd == "lab":
         from .nightly import run_lab
