@@ -131,8 +131,10 @@ class Battle:
         if self.proc is not None and self.proc.poll() is None:
             return True
         from ..battle import latest
+        from ..swing_battle import SWING_DIR
 
-        rep = latest()
+        reps = [latest(), latest(SWING_DIR)]
+        rep = next((r for r in reps if r.get("status") == "running"), reps[0])
         if rep.get("status") == "running" and rep.get("started"):
             try:
                 age = time.time() - time.mktime(time.strptime(rep["started"], "%Y-%m-%dT%H:%M:%S"))
@@ -141,10 +143,11 @@ class Battle:
                 return False
         return False
 
-    def start(self, names: list[str]) -> None:
+    def start(self, names: list[str], round_: str = "day") -> None:
         if self.running():
-            raise RuntimeError("The battle is already running")
+            raise RuntimeError("A battle is already running")
         from ..battle import BATTLE_DIR
 
-        self.proc = _spawn([sys.executable, "-m", "ai_trader", "battle"] + (["--names", ",".join(names)] if names else []),
+        self.proc = _spawn([sys.executable, "-m", "ai_trader", "battle", "--round", round_]
+                           + (["--names", ",".join(names)] if names and round_ == "day" else []),
                            log=BATTLE_DIR / "battle.log")

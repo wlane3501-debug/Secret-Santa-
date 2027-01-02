@@ -135,17 +135,20 @@ def create_app(runner: DeskRunner, token: str, jobs: BacktestJobs | None = None)
 
     async def battle(request: Request):
         from ..battle import latest
+        from ..swing_battle import SWING_DIR
+        round_ = "swing" if request.query_params.get("round") == "swing" else "day"
+        folder = SWING_DIR if round_ == "swing" else None
         if request.method == "POST":
             try:
                 body = await request.json()
             except ValueError:
                 body = {}
-            names = [str(n)[:20] for n in (body.get("names") or [])][:8]  # none: the Grand Battle
+            names = [str(n)[:20] for n in (body.get("names") or [])][:8]  # none: every fighter
             try:
-                runner.battle.start(names)
+                runner.battle.start(names, round_)
             except (RuntimeError, OSError) as e:
                 return JSONResponse({"error": str(e)}, status_code=409)
-        rep = latest()
+        rep = latest(folder)
         if rep.get("status") == "running" and not runner.battle.running():
             rep["status"] = "stopped"
         return JSONResponse(clean(rep))

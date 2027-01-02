@@ -253,6 +253,40 @@ def summary(trades: list[tuple[str, float]], months: list[str]) -> dict:
 MIN_TRADES = 100
 
 
+class no_costs:
+    """Inside this block the Academy simulates with zero trading costs."""
+
+    def __enter__(self):
+        self.saved = dict(A.COST_BPS)
+        for k in A.COST_BPS:
+            A.COST_BPS[k] = 0.0
+
+    def __exit__(self, *exc):
+        A.COST_BPS.update(self.saved)
+
+
+def insights(rows: list[dict]) -> dict:
+    """What the battle says, in numbers: how many methods have an edge before costs, how many keep
+    it after, how much costs take per trade, and how much cheaper trades would have to be."""
+    real = [x for x in rows if x["result"]["trades"] >= MIN_TRADES and "gross_avg_r" in x["result"]]
+    if not real:
+        return {}
+    med = lambda v: float(np.median(v)) if len(v) else 0.0
+    edge_before = [x for x in real if x["result"]["gross_avg_r"] > 0]
+    edge_after = [x for x in real if x["result"]["avg_r"] > 0]
+    best = max(real, key=lambda x: x["result"]["gross_avg_r"])
+    bs = best["result"]
+    # To turn the best raw edge profitable, costs per trade (in R) must fall below that edge:
+    # the same cost in dollars spread over a wider stop or a longer, bigger move.
+    need = (bs["cost_r"] / bs["gross_avg_r"]) if bs["gross_avg_r"] > 0 else None
+    return {"fighters": len(real), "edge_before_costs": len(edge_before), "edge_after_costs": len(edge_after),
+            "median_gross_r": round(med([x["result"]["gross_avg_r"] for x in real]), 3),
+            "median_cost_r": round(med([x["result"]["cost_r"] for x in real]), 3),
+            "best_gross": {"name": best["name"], "gross_avg_r": bs["gross_avg_r"], "cost_r": bs["cost_r"],
+                           "up_years_gross": None},
+            "cost_vs_edge": round(need, 1) if need else None}
+
+
 def verdict(s: dict, n_years: int) -> str:
     """Passed: made money overall and in at least 4 of every 5 years, with an edge that chance
     rarely produces (t >= 2) over 100+ trades. Close: made money but not steadily. Failed: lost."""
@@ -264,10 +298,16 @@ def verdict(s: dict, n_years: int) -> str:
     return "Passed" if steady and s["t"] >= 2 else "Close"
 
 
-def standings(fighters: list[dict], trades: dict[str, list], months: list[str], spy: list[float] | None) -> dict:
+def standings(fighters: list[dict], trades: dict[str, list], months: list[str], spy: list[float] | None,
+              gross: dict[str, float] | None = None) -> dict:
     rows = []
     for f in fighters:
         s = summary(trades[f["id"]], months)
+        if gross is not None and s["trades"]:
+            g = gross.get(f["id"], 0.0)
+            s["gross_avg_r"] = round(g / s["trades"], 3)  # the edge before any cost
+            s["cost_r"] = round(s["gross_avg_r"] - s["avg_r"], 3)  # what costs take from every trade
+            s["gross_dollars"] = round(g * RISK * ACCOUNT, 2)
         s["up_years"] = sum(1 for y in s["years"].values() if y["dollars"] > 0)
         s["verdict"] = verdict(s, len(s["years"]))
         rows.append({k: v for k, v in f.items() if k != "recipe"} | {"result": s})
@@ -284,6 +324,7 @@ def standings(fighters: list[dict], trades: dict[str, list], months: list[str], 
         rounds.append({"year": y, "results": dict(res), "winner": best[0] if best[1] != 0 else None})
     wins = {x["name"]: sum(1 for r_ in rounds if r_["winner"] == x["name"]) for x in rows}
     return {"fighters": rows, "months": months, "rounds": rounds, "round_wins": wins, "best_of_group": group_best,
+            "insights": insights(rows),
             "passed": [x["name"] for x in rows if x["result"]["verdict"] == "Passed"],
             "leader": rows[0]["name"] if rows and rows[0]["result"]["trades"] else None, "spy": spy}
 
@@ -305,6 +346,7 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
 
         broker = AlpacaBroker(feed="sip")
     trades: dict[str, list] = {f["id"]: [] for f in fighters}
+    gross: dict[str, float] = {f["id"]: 0.0 for f in fighters}
     spy_month: dict[str, float] = {}
     t0 = time.time()
     try:
@@ -331,6 +373,9 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
             for f in fighters:
                 r, d = A.simulate(m, f["recipe"])
                 trades[f["id"]].extend((str(pd.Timestamp(x).date()), float(v), sym) for x, v in zip(d, r))
+                with no_costs():  # the same trades before costs: how big the edge itself is
+                    g, _ = A.simulate(m, f["recipe"])
+                gross[f["id"]] += float(g.sum())
             del m, df
             gc.collect()
             rep["done"].append(sym)
@@ -338,7 +383,7 @@ def run_battle(symbols: list[str], fighters: list[dict], broker=None, folder: Pa
             if spy_month:
                 base = next((spy_month[mo] for mo in months if mo in spy_month), None)
                 spy = [round((spy_month[mo] / base - 1) * ACCOUNT, 2) if base and mo in spy_month else None for mo in months]
-            rep["board"] = standings(fighters, trades, months, spy)
+            rep["board"] = standings(fighters, trades, months, spy, gross)
             _write(rep, folder)
     except Exception as e:
         log.exception("battle failed")

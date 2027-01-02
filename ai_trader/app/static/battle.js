@@ -6,6 +6,13 @@
 window.Battle = (() => {
   let rep = null, timer = null, frame = null, playing = false, upTo = null;
   let picked = null, group = "all", showAll = false;  // highlighted fighters (null: the leaders)
+  let round = localStorage.getItem("battle-round") || "day";  // "day": trades inside one day; "swing": held for days
+  const url = () => "/api/battle" + (round === "swing" ? "?round=swing" : "");
+  function setRound(r) {
+    if (r === round) return;
+    round = r; localStorage.setItem("battle-round", r);
+    picked = null; group = "all"; showAll = false; stop(true); rep = null; render(); poll();
+  }
   const COLORS = ["var(--series-1)", "var(--series-2)", "var(--bt-3)", "var(--bt-4)", "var(--bt-5)", "var(--bt-7)"];
   const MAX_PICK = COLORS.length;
   const GROUPS = [["all", "Everyone"], ["Classic", "Classics"], ["AI", "AI-designed"], ["Academy", "Academy & guest"]];
@@ -21,14 +28,14 @@ window.Battle = (() => {
   };
 
   async function poll() {
-    try { rep = await api("/api/battle"); if (!playing) render(); } catch (e) { console.error("battle:", e); }
+    try { rep = await api(url()); if (!playing) render(); } catch (e) { console.error("battle:", e); }
     clearTimeout(timer);
     if (rep && rep.status === "running") timer = setTimeout(() => { if (!$("tab-academy").hidden) poll(); }, 5000);
   }
   async function start() {
     $("bt-run").disabled = true;
     try {
-      rep = await api("/api/battle", { method: "POST", body: "{}" });
+      rep = await api(url(), { method: "POST", body: "{}" });
       render(); setTimeout(poll, 2000);
     } catch (e) { alert(e.message); $("bt-run").disabled = false; }
   }
@@ -62,16 +69,27 @@ window.Battle = (() => {
       .sort((a, c) => few(a.f) - few(c.f) || c.v - a.v);
   }
 
+  function tabs() {
+    return el("div", { class: "perf-tabs bt-rounds", role: "tablist", "aria-label": "Round" },
+      [["day", "Day trades"], ["swing", "Swing trades (held for days)"]].map(([k, label]) =>
+        el("button", { type: "button", role: "tab", "aria-selected": String(k === round), class: k === round ? "seg on" : "seg",
+          onclick: () => setRound(k) }, label)));
+  }
+
   function status() {
     const r = rep || { status: "never" };
     const btn = $("bt-run");
     btn.disabled = r.status === "running";
-    btn.textContent = r.status === "running" ? "Battle running…" : r.status === "done" ? "Run the battle again" : "Start the Grand Battle";
-    if (r.status === "never") return el("p", { class: "muted small" }, "Every classic method, 13 methods the AI designed, the Academy's top three and James each trade every day of the last five years on your watchlist and QQQ. Prices are downloaded once and kept, so later runs are quicker. The desks keep trading meanwhile.");
-    if (r.status === "error") return el("p", { class: "error" }, r.error);
-    if (r.status === "stopped") return el("p", { class: "muted small" }, "The last battle stopped before it finished. Start it again: prices it already downloaded are kept.");
+    const what = round === "swing" ? "the Swing Round" : "the Grand Battle";
+    btn.textContent = r.status === "running" ? "Battle running…" : r.status === "done" ? `Run ${what} again` : `Start ${what}`;
+    const intro = round === "swing"
+      ? "18 swing methods (12 classics, from the Turtles to Connors, and 6 the AI designed) hold trades for days or weeks on the same five years of prices. A stop set from daily moves is about ten times wider than a 5-minute one, so trading costs take far less of each trade."
+      : "Every classic method, 13 methods the AI designed, the Academy's top three and James each trade every day of the last five years on your watchlist and QQQ.";
+    if (r.status === "never") return el("div", {}, tabs(), el("p", { class: "muted small" }, intro + " Prices are downloaded once and kept, so later runs are quicker. The desks keep trading meanwhile."));
+    if (r.status === "error") return el("div", {}, tabs(), el("p", { class: "error" }, r.error));
+    if (r.status === "stopped") return el("div", {}, tabs(), el("p", { class: "muted small" }, "The last run stopped before it finished. Start it again: prices it already downloaded are kept."));
     const n = (r.symbols || []).length, d = (r.done || []).length;
-    return el("div", {},
+    return el("div", {}, tabs(), el("p", { class: "muted small" }, intro),
       r.status === "running"
         ? el("div", {}, el("p", { class: "ac-live" }, el("span", { class: "dot live" }), el("b", {}, r.step || "starting")),
           el("div", { class: "bt-progress", role: "progressbar", "aria-valuemin": "0", "aria-valuemax": String(n), "aria-valuenow": String(d) },
@@ -199,6 +217,23 @@ window.Battle = (() => {
         })))));
   }
 
+  // What the data says: the edge before costs, what costs take, and what would have to change.
+  function dataSays(b) {
+    const x = b.insights;
+    if (!x || !x.fighters) return null;
+    const R = (v) => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(3) + "R";
+    const bg = x.best_gross || {};
+    const lines = [
+      `${x.edge_before_costs} of ${x.fighters} methods make money before trading costs; ${x.edge_after_costs} still do after them.`,
+      `The typical method makes ${R(x.median_gross_r)} a trade before costs, and costs take ${x.median_cost_r.toFixed(3)}R from every trade.`,
+      bg.name ? `Biggest raw edge: ${bg.name}, ${R(bg.gross_avg_r)} a trade, with costs of ${bg.cost_r.toFixed(3)}R.` : null,
+      x.cost_vs_edge ? (x.cost_vs_edge > 1
+        ? `For it to pay, its costs per trade would have to fall about ${x.cost_vs_edge.toFixed(1)}×: the same spread and slippage spread over a bigger move (wider stops, longer holds) or cheaper fills (limit orders instead of market orders).`
+        : `Its edge is bigger than its costs: this one survives them.`) : null,
+    ].filter(Boolean);
+    return el("div", { class: "bt-says" }, el("h3", {}, "What the data says"), el("ul", {}, lines.map((t) => el("li", { class: "small" }, t))));
+  }
+
   function verdictChip(v) {
     const cls = v === "Passed" ? "up" : v === "Close" ? "" : "down";
     const txt = v === "Passed" ? "✓ Passed" : v === "Close" ? "Close" : v === "Failed" ? "✗ Failed" : v || "—";
@@ -209,18 +244,19 @@ window.Battle = (() => {
   function leaderboard(b, m) {
     const hl = highlighted(b);
     let rows = at(b, m).filter((x) => group === "all" || (group === "Academy" ? ["Academy", "Guest"].includes(x.f.group || "Academy") : x.f.group === group));
+    const groups = GROUPS.filter(([k]) => k === "all" || b.fighters.some((f) => k === "Academy" ? ["Academy", "Guest"].includes(f.group) : f.group === k));
     const total = rows.length;
     if (!showAll) rows = rows.slice(0, 15);
     const place = new Map(at(b, m).map((x, i) => [x.f.name, i + 1]));
-    const seg = el("div", { class: "perf-tabs", role: "tablist", "aria-label": "Which fighters" }, GROUPS.map(([k, label]) =>
+    const seg = el("div", { class: "perf-tabs", role: "tablist", "aria-label": "Which fighters" }, groups.map(([k, label]) =>
       el("button", { type: "button", role: "tab", "aria-selected": String(k === group), class: k === group ? "seg on" : "seg",
         onclick: () => { group = k; render(playing ? upTo : undefined); } }, label)));
     return el("div", {},
       el("div", { class: "card-head" }, el("h3", {}, `Leaderboard (${b.fighters.length} fighters)`), seg),
       el("p", { class: "muted small" }, "Passed means: made money over the five years, made money in at least 4 of the 5 years, and won by more than chance usually allows (a score of 2 or more over 100+ trades). Tap a row to draw its line."),
       el("div", { class: "bt-scroll" }, el("table", { class: "grid-table bt-board" },
-        el("thead", {}, el("tr", {}, ["#", "Method", "Result", "Trades", "Won", "Per trade", "Up years", "Verdict", "QQQ alone"]
-          .map((h, i) => el("th", { class: i >= 2 && i !== 7 ? "r" : "" }, h)))),
+        el("thead", {}, el("tr", {}, ["#", "Method", "Result", "Trades", "Won", "Per trade", "Before costs", "Costs", "Up years", "Verdict", "QQQ alone"]
+          .map((h, i) => el("th", { class: i >= 2 && i !== 9 ? "r" : "", title: i === 6 ? "The same trades with no spread or slippage: the edge itself" : i === 7 ? "What spread and slippage take from every trade" : null }, h)))),
         el("tbody", {}, rows.map((x) => {
           const s = x.f.result, c = colorOf(b, x.f.name);
           return el("tr", { class: "bt-row" + (c ? " on" : ""), tabindex: "0", role: "button", "aria-pressed": String(!!c),
@@ -233,6 +269,8 @@ window.Battle = (() => {
             el("td", { class: "r num" }, String(s.trades)),
             el("td", { class: "r num" }, s.win_rate == null ? "—" : s.win_rate + "%"),
             el("td", { class: "r num " + tone(s.avg_r) }, (s.avg_r >= 0 ? "+" : "−") + Math.abs(s.avg_r).toFixed(2) + "R"),
+            el("td", { class: "r num " + tone(s.gross_avg_r) }, s.gross_avg_r == null ? "—" : (s.gross_avg_r >= 0 ? "+" : "−") + Math.abs(s.gross_avg_r).toFixed(3) + "R"),
+            el("td", { class: "r num muted" }, s.cost_r == null ? "—" : "−" + s.cost_r.toFixed(3) + "R"),
             el("td", { class: "r num" }, `${s.up_years}/${Object.keys(s.years).length}`),
             el("td", {}, verdictChip(s.verdict)),
             el("td", { class: "r num " + (s.qqq ? tone(s.qqq.dollars) : "") }, s.qqq ? money(s.qqq.dollars) : "—"));
@@ -248,7 +286,7 @@ window.Battle = (() => {
     const spyEnd = (b.spy || []).filter((x) => x != null).pop();
     const best = b.best_of_group || {};
     return el("div", { class: "bt-verdict" },
-      el("b", {}, `🏆 ${top.name} wins the Grand Battle`),
+      el("b", {}, `🏆 ${top.name} wins ${round === "swing" ? "the Swing Round" : "the Grand Battle"}`),
       el("span", {}, ` with ${money(top.result.dollars)} over ${top.result.trades} trades.`),
       el("div", { class: "small" }, passed.length
         ? ["Passed the five-year test: ", el("b", {}, passed.join(", ")), ". Worth a closer look before anything goes on the desk."]
@@ -265,6 +303,7 @@ window.Battle = (() => {
     const mo = m == null ? upTo : m;
     fill(box,
       m == null ? verdict(b) : el("div", { class: "bt-clock" }, el("span", { class: "dot live" }), el("b", {}, b.months[m])),
+      m == null ? dataSays(b) : null,
       fighters(b, mo),
       race(b, mo),
       el("div", { class: "bt-controls" },
@@ -286,7 +325,7 @@ window.Battle = (() => {
     };
     step();
   }
-  function stop() { playing = false; clearTimeout(frame); upTo = null; render(); }
+  function stop(quiet) { playing = false; clearTimeout(frame); upTo = null; if (quiet !== true) render(); }
 
   document.addEventListener("DOMContentLoaded", () => { const b = $("bt-run"); if (b) b.addEventListener("click", start); });
   return { poll };

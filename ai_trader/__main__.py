@@ -154,6 +154,7 @@ def main(argv=None) -> None:
     ac.add_argument("-v", "--verbose", action="store_true")
     bat = sub.add_parser("battle", help="the Academy's top stock methods, head to head on five years of real prices")
     bat.add_argument("--names", default="", help="only these fighters, e.g. Zed,Lux,Pia,James (default: the Grand Battle, every method)")
+    bat.add_argument("--round", choices=["day", "swing"], default="day", help="day trades (default) or multi-day swing trades")
     bat.add_argument("-v", "--verbose", action="store_true")
 
     lab = sub.add_parser("lab", help="test strategy changes on months of real prices (run overnight/weekends)")
@@ -215,9 +216,14 @@ def main(argv=None) -> None:
               f"{len(rep.get('recommended', []))} recommended")
         return
     if args.cmd == "battle":
-        from .battle import main as battle_main
+        if args.round == "swing":
+            from .swing_battle import main as swing_main
 
-        rep = battle_main([n.strip() for n in args.names.split(",") if n.strip()])
+            rep = swing_main()
+        else:
+            from .battle import main as battle_main
+
+            rep = battle_main([n.strip() for n in args.names.split(",") if n.strip()])
         print(f"Battle {rep['status']}: leader {rep.get('board', {}).get('leader')}")
         return
     if args.cmd == "lab":

@@ -157,3 +157,16 @@ def test_grand_battle_runs_on_fake_prices(tmp_path):
     assert set(b["best_of_group"]) == {"Classic", "AI", "Academy", "Guest"}
     assert all("verdict" in f["result"] and "recipe" not in f for f in b["fighters"])
     assert isinstance(b["passed"], list)
+
+
+def test_board_shows_the_edge_before_costs_and_what_costs_take(tmp_path):
+    from datetime import datetime, timezone
+    rep = B.run_battle(["SPY", "QQQ"], B.pick_fighters(board(), ("Zed", "Lux")), broker=FakeBroker(),
+                       folder=tmp_path, years=1, now=datetime(2026, 12, 31, 20, tzinfo=timezone.utc))
+    assert rep["status"] == "done", rep.get("error")
+    for f in rep["board"]["fighters"]:
+        s = f["result"]
+        if s["trades"]:
+            assert s["cost_r"] > 0 and abs(s["gross_avg_r"] - s["cost_r"] - s["avg_r"]) < 0.002
+    from ai_trader import academy as A
+    assert A.COST_BPS["stocks"] > 0  # costs are put back after the before-costs pass
